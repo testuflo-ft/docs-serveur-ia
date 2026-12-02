@@ -4812,46 +4812,51 @@ WssCpEventHelper.getKvsEventUrl()
       → callback sur le thread principal
 ```
 
-#### 3. Conséquence pour GW_BE1 / KVS3
+#### 3. Conséquence pour GW_BE1 / KVS3 — en attente de réconciliation
 
-Les éléments précédemment établis sur `WyzeEventManager.h(event)` restent applicables :
-- `resource_type == "wvs"` : vrai ;
-- `resource_type == "kvs"` : vrai uniquement pour les versions 5 et 6 ;
-- `resource_type == "kvs"` avec `resource_version == 3` : faux.
+Le raccord `P()` → `O(event,true)` est établi statiquement.
 
-Pour l'événement réel GW_BE1 observé (`resource_type=kvs`, `resource_version=3`), l'appel `O(event,true)` prend donc la branche `h(event) == false`.
+En revanche, le comportement de `WyzeEventManager.h(event)` doit encore être réconcilié avec les analyses antérieures documentées en §§22.19, 22.20 et 23.3.
 
-Cette branche :
-1. rafraîchit l'événement via `C(deviceId, eventId)` puisque le booléen transmis est `true` ;
-2. parcourt le `fileList` de l'événement obtenu ;
-3. retient les fichiers dont `type == 2` et dont l'URL est HTTPS ;
-4. construit le résultat `WyzeEventVideoUrlData`.
+Deux conclusions contradictoires figurent actuellement dans le rapport :
 
-Dans cette branche, `O()` ne fait pas appel à `WyzeEventNet.u()` et ne lance donc pas la requête Replay v4.
+- une première analyse indique que les ressources `kvs` sont acceptées sans restriction aux seules versions 5 ou 6 ;
+- une autre interprétation indique que KVS v3 est rejetée par ce filtre.
+
+La branche effectivement suivie par l'événement GW_BE1 (`resource_type=kvs`, `resource_version=3`) ne peut donc pas encore être affirmée.
+
+Il faut vérifier le corps DEX exact de `h(event)` et les instructions conditionnelles de `O()` avant de conclure entre :
+- l'appel à `WyzeEventNet.u()` pour Replay v4 ;
+- le parcours alternatif de `fileList`, avec sélection d'une entrée de type 2.
+
+Aucune conclusion définitive sur la voie Cam Plus de GW_BE1 KVS3 n'est retenue à ce stade.
 
 #### 4. Distinction avec requestDownloadUrlV2
 
-Il faut conserver la distinction entre les deux chemins :
-- `WssCpEventHelper.getKvsEventUrl()` → `P()` → `O()` : pour KVS3, recherche dans `fileList` d'un fichier de type **2**, après rafraîchissement ;
-- `requestDownloadUrlV2` : pour KVS3, utilise une autre logique et recherche un fichier de type **0**.
+Les deux parcours doivent rester distincts dans l'analyse :
 
-Ces deux voies ne doivent pas être fusionnées.
+- `WssCpEventHelper.getKvsEventUrl()` → `P()` → `O()` : le raccord d'appel est démontré ; la branche interne effectivement suivie pour KVS3 reste à confirmer.
+- `requestDownloadUrlV2` : sa branche alternative lorsque `h(event)` est faux sélectionne une entrée `fileList` de type 0.
+
+La branche alternative de `O()` sélectionne, quant à elle, une entrée `fileList` de type 2.
+
+Ces deux sélections sont distinctes. Leur application effective à l'événement GW_BE1 dépend de la résolution préalable du filtre `h(event)`.
 
 #### 5. Conclusion et limites
 
-Le raccord entre la branche Cam Plus KVS et `WyzeEventManager.O()` est maintenant prouvé statiquement.
+Le raccord entre `WssCpEventHelper.getKvsEventUrl()` et `WyzeEventManager.O()` est démontré statiquement.
 
-Pour GW_BE1 KVS3, cette voie ne choisit pas Replay v4 : elle dépend de la présence d'une URL HTTPS de type 2 dans le `fileList` rafraîchi.
+La branche effectivement suivie par GW_BE1 KVS3 reste à déterminer, en raison de la contradiction documentaire concernant `WyzeEventManager.h(event)`.
 
 Cela ne prouve pas encore :
-- que cette URL existe effectivement pour les événements GW_BE1 concernés ;
-- qu'elle pointe vers un MP4 autonome ;
+- qu'une URL HTTPS existe effectivement dans le `fileList` de l'événement rafraîchi ;
+- que cette URL pointe vers un MP4 autonome ;
 - que le contenu est téléchargeable directement sans mécanisme complémentaire ;
 - que cette voie permet de récupérer les événements anciens au-delà de la rétention cloud.
 
 Aucun appel réseau Wyze n'a été effectué dans le cadre de cette analyse.
 
-**Prochaine étape d'analyse :** examiner la méthode `WyzeEventManager.C(deviceId, eventId)` et son implémentation réseau afin de déterminer comment l'événement est rafraîchi et si le `fileList` retourné contient effectivement la ressource vidéo recherchée.
+**Prochaine étape d'analyse :** vérifier le corps DEX de `WyzeEventManager.h(event)` et les branches de `O()` avant de déterminer si le parcours Cam Plus utilise Replay v4 ou le repli `fileList` pour KVS3.
 
 ## 24. FICHE DE REPRISE AUTONOME — ÉTAT AU 2 DÉCEMBRE 2026
 
