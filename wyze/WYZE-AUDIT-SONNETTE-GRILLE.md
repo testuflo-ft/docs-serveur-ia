@@ -4759,6 +4759,100 @@ Un parcours distinct de préchargement Media3 a également été reconstitué : 
 
 **Statut :** progrès d'analyse statique uniquement ; aucun appel réseau Wyze ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucune modification de production.
 
+### 23.10 Parcours Cam Plus : getKvsEventUrl → WyzeEventManager.P() → O() — 2 décembre 2026
+#### 1. Définition DEX de P()
+
+La recherche des références à `WyzeEventManager.P()` a permis de retrouver sa définition dans `base-classes14.txt`.
+
+Signature :
+
+```java
+P(WyzeEventData, SimpleCallback): void
+```
+
+Adresse DEX : `130df8`.
+
+La méthode :
+- récupère le contexte de coroutine ;
+- construit `WyzeEventManager$requestVideoUrl$1`, en lui transmettant l'événement et le callback ;
+- lance cette coroutine avec `yu3.d(...)` ;
+- retourne immédiatement.
+
+Il ne s'agit donc pas d'un appel réseau direct dans `P()`.
+
+#### 2. Corps de la coroutine requestVideoUrl$1
+
+La méthode `invokeSuspend()` de `WyzeEventManager$requestVideoUrl$1` fournit le raccord décisif.
+
+À l'adresse DEX `12f176`–`12f182`, elle :
+- récupère le singleton `WyzeEventManager.a` ;
+- récupère le champ `$event` ;
+- appelle explicitement :
+
+```java
+WyzeEventManager.O(event, true, continuation)
+```
+
+La coroutine récupère ensuite le résultat `WyzeEventVideoUrlData`.
+
+Elle crée un `Handler` associé au `Looper` principal et poste le callback sur ce thread.
+
+La méthode statique `a(WyzeEventVideoUrlData, SimpleCallback)` contrôle le résultat :
+- si `error == 0` et que `URLUtil.isHttpsUrl(url)` est vrai, elle appelle `onSuccess(data)` ;
+- sinon, elle appelle `onError(error, "")`.
+
+La chaîne d'appel est donc désormais démontrée :
+
+```text
+WssCpEventHelper.getKvsEventUrl()
+  → WyzeEventManager.P(event, callback)
+    → WyzeEventManager$requestVideoUrl$1
+      → WyzeEventManager.O(event, true)
+        → WyzeEventVideoUrlData
+      → callback sur le thread principal
+```
+
+#### 3. Conséquence pour GW_BE1 / KVS3
+
+Les éléments précédemment établis sur `WyzeEventManager.h(event)` restent applicables :
+- `resource_type == "wvs"` : vrai ;
+- `resource_type == "kvs"` : vrai uniquement pour les versions 5 et 6 ;
+- `resource_type == "kvs"` avec `resource_version == 3` : faux.
+
+Pour l'événement réel GW_BE1 observé (`resource_type=kvs`, `resource_version=3`), l'appel `O(event,true)` prend donc la branche `h(event) == false`.
+
+Cette branche :
+1. rafraîchit l'événement via `C(deviceId, eventId)` puisque le booléen transmis est `true` ;
+2. parcourt le `fileList` de l'événement obtenu ;
+3. retient les fichiers dont `type == 2` et dont l'URL est HTTPS ;
+4. construit le résultat `WyzeEventVideoUrlData`.
+
+Dans cette branche, `O()` ne fait pas appel à `WyzeEventNet.u()` et ne lance donc pas la requête Replay v4.
+
+#### 4. Distinction avec requestDownloadUrlV2
+
+Il faut conserver la distinction entre les deux chemins :
+- `WssCpEventHelper.getKvsEventUrl()` → `P()` → `O()` : pour KVS3, recherche dans `fileList` d'un fichier de type **2**, après rafraîchissement ;
+- `requestDownloadUrlV2` : pour KVS3, utilise une autre logique et recherche un fichier de type **0**.
+
+Ces deux voies ne doivent pas être fusionnées.
+
+#### 5. Conclusion et limites
+
+Le raccord entre la branche Cam Plus KVS et `WyzeEventManager.O()` est maintenant prouvé statiquement.
+
+Pour GW_BE1 KVS3, cette voie ne choisit pas Replay v4 : elle dépend de la présence d'une URL HTTPS de type 2 dans le `fileList` rafraîchi.
+
+Cela ne prouve pas encore :
+- que cette URL existe effectivement pour les événements GW_BE1 concernés ;
+- qu'elle pointe vers un MP4 autonome ;
+- que le contenu est téléchargeable directement sans mécanisme complémentaire ;
+- que cette voie permet de récupérer les événements anciens au-delà de la rétention cloud.
+
+Aucun appel réseau Wyze n'a été effectué dans le cadre de cette analyse.
+
+**Prochaine étape d'analyse :** examiner la méthode `WyzeEventManager.C(deviceId, eventId)` et son implémentation réseau afin de déterminer comment l'événement est rafraîchi et si le `fileList` retourné contient effectivement la ressource vidéo recherchée.
+
 ## 24. FICHE DE REPRISE AUTONOME — ÉTAT AU 2 DÉCEMBRE 2026
 
 ### 24.1. Objet et priorité du projet
