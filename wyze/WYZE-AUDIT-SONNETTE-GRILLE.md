@@ -4,7 +4,7 @@
 
 Document de référence technique — Projet d'archivage local des événements vidéo Wyze.
 - **Statut global :** audit exploratoire en cours ; événement GW_BE1 du 23 novembre identifié avec ressource KVS v3 ; analyse statique d'Optimyze approfondie ; récupération et reconstruction d'un véritable clip Wyze non encore démontrées.
-- **Dernière mise à jour :** 28 novembre 2026 - analyse de Signature2.
+- **Dernière mise à jour :** 2 décembre 2026 — analyse statique de `requestDownloadUrlV2`, du filtre KVS et du préchargement Media3.
 - **NAS cible :** Synology SERVOR — DSM 7.4.1-90080 — x86_64.
 - **Caméra pilote :** Wyze Video Doorbell Pro — « Sonnette Grille ».
 - **Modèle :** GW_BE1.
@@ -1257,6 +1257,8 @@ Les URL présignées, identifiants de fichiers, mots de passe de chiffrement et 
 
 ## 8. Tentatives d'obtention d'une URL de replay
 
+### 8.1 Tentatives via l'API Replay v1
+
 Méthode identifiée dans wyze-node :
 
 `getEventVideoURL(options)`
@@ -1301,11 +1303,8 @@ Interprétation :
 - Aucun nouvel appel à cet endpoint ne doit être effectué sans autorisation explicite.
 - Aucun clip n'a été téléchargé.
 
-## 8. Tentatives d'obtention d'une URL de replay
-
-### 8.1 Analyse statique de l'endpoint KVS Replay v4 — 25 novembre 2026
-### Remontée du paramètre `resource_version` jusqu'à la ressource KVS
-
+### 8.2 Analyse statique de l'endpoint KVS Replay v4 — 25 novembre 2026
+### 8.3 Remontée du paramètre `resource_version` jusqu'à la ressource KVS
 L'analyse du DEX de l'APK Wyze 3.26.0.1046 (versionCode 62746) permet désormais de remonter le paramètre `resource_version` jusqu'à l'objet ressource sélectionné par le ViewModel.
 
 **1. Appel depuis `EventGroupViewModel$fetchVideoUrl$2`**
@@ -1967,11 +1966,11 @@ La reprise de la phase 6 interviendra après cette étude d'intégration, si ell
 | Compatibilité avec les fragments DASH de SERVOR | À vérifier |
 | Compatibilité avec des fragments Wyze réels | Non démontrée |
 | Intégration à SERVOR | Non réalisée |
-| Adaptation sécurisée de wyze-node sur Mac mini | Prototype adapté ; contrôles statiques réussis |
-| TokenStore — tests unitaires | 8 tests réussis ; limites de sécurité restantes |
+| Adaptation sécurisée de wyze-node sur Mac mini | Prototype adapté dans le laboratoire ; aucune intégration à SERVOR |
+| TokenStore — tests unitaires | Candidat `candidate-2026-11-23` : 28 tests réussis ; stockage sécurisé et écritures atomiques vérifiés |
 | Intégration fonctionnelle Wyze / TokenStore | À tester avec jetons fictifs |
 
-**Conclusion :** le travail d'analyse et le moteur MP4 indépendant ont progressé, mais la récupération effective et la reconstruction d'une vidéo Wyze restent les objectifs techniques à démontrer. Le projet demeure en phase expérimentale et aucune modification de production n'a été effectuée.
+**Conclusion :** l'analyse statique a progressé jusqu'à l'identification d'un parcours `requestDownloadUrlV2` utilisant potentiellement Replay v4, ainsi que d'un mécanisme de préchargement vidéo fondé sur Media3. Le raccord entre ces deux parcours n'est pas démontré. La récupération effective et la reconstruction d'une vidéo Wyze restent les objectifs techniques à atteindre. Le TokenStore dispose d'un candidat de laboratoire testé, mais n'est pas intégré à SERVOR. Aucune modification de production n'a été effectuée.
 
 ## 18. Adaptation sécurisée de wyze-node — laboratoire Mac mini — 23 novembre 2026
 
@@ -2128,6 +2127,12 @@ Limites importantes :
 - la lecture ne vérifie pas encore explicitement les permissions du fichier existant ;
 - la robustesse complète du verrou et de sa libération doit encore être examinée ;
 - ce prototype n'est pas un stockage de production validé.
+
+**Mise à jour ultérieure — 23 novembre 2026**
+
+Le prototype a ensuite évolué vers le candidat `candidate-2026-11-23`, dans le laboratoire `wyze-token-store-lab`. Cette version comporte un stockage protégé par permissions restrictives, des écritures atomiques et un verrou d'écriture. La suite de tests du candidat a réussi à **28/28**. L'empreinte du livrable a été vérifiée.
+
+Ce résultat ultérieur ne modifie pas le constat historique des huit tests décrits ci-dessus. Il ne démontre pas encore une intégration fonctionnelle avec Wyze ni un déploiement sur SERVOR.
 
 ### 18.6 Adaptation de wyze-node dans la copie de travail
 
@@ -3126,6 +3131,12 @@ Les investigations doivent être poursuivies dans l'ordre suivant :
 6. Examiner le DTO de réponse Replay et `fetchVideoUrl$2$url$1` pour déterminer comment une éventuelle URL de lecture est extraite et transmise au lecteur.
 
 Ces recherches restent strictement statiques et locales.
+
+**Note de mise à jour — 2 décembre 2026**
+
+La liste ci-dessous est conservée comme état historique des vérifications envisagées au 26 novembre 2026. Plusieurs de ces investigations ont depuis été poursuivies et leurs résultats sont consignés dans les sections 22 et 23, notamment la sélection KVS, la propagation de `resource_version`, la construction de la requête Ktor, le DTO Replay, le parcours `requestDownloadUrlV2` et le préchargement Media3.
+
+Pour connaître les prochaines actions actuelles, se reporter à la section 23.8.
 
 ### 21.8 Conclusion et statut au 26 novembre 2026
 
@@ -4267,7 +4278,7 @@ La méthode construit ou renseigne un objet résultat de type `WyzeEventNet$a`, 
 
 - `a()` : chaîne associée à l'URL ;
 - `b()` : statut HTTP ;
-- `c()` : code extrait de la réponse.
+- `c()` : code applicatif extrait de la réponse.
 
 Le traitement distingue les réponses nulles, les réponses HTTP 200 et les réponses non-200.
 
@@ -4275,21 +4286,23 @@ Le traitement distingue les réponses nulles, les réponses HTTP 200 et les rép
 
 Une réponse nulle conduit à un résultat vide.
 
-**Réponse HTTP non-200**
-
-Le corps est lu et interprété comme du JSON. Le code JSON est extrait et le résultat conserve les informations de statut et de code.
-
-Dans le chemin observé, lorsque le code JSON vaut `1`, le champ `data` est extrait et placé dans l'objet résultat.
-
-Cette branche ne prouve pas qu'une réponse non-200 fournit nécessairement une URL vidéo exploitable : elle décrit uniquement le traitement du champ `data` dans cette branche.
-
 **Réponse HTTP 200**
 
-Le statut HTTP est enregistré, le corps est lu et le code JSON est analysé.
+Dans cette branche, le corps est lu et interprété comme du JSON. Le code applicatif est extrait.
 
-Le chemin observé comprend également le traitement d'une combinaison de codes d'erreur, notamment le cas où le code analysé vaut `400` et où le code interne associé vaut `1000`, qui conduit à une erreur spécifique.
+Lorsque ce code vaut `1`, le champ `data` est lu avec `optString("data")` puis placé dans l'objet résultat.
 
-Il ne faut pas présenter ce chemin HTTP 200 comme une preuve d'extraction réussie de `data` ou d'obtention d'une URL vidéo. Les éléments conservés de ce désassemblage ne permettent pas de conclure à une extraction systématique de `data` dans cette branche.
+C'est donc dans la branche HTTP 200, sous condition du code applicatif `1`, que le chemin examiné extrait `data`.
+
+Le traitement comprend également une gestion de codes d'erreur, notamment la combinaison où le code applicatif vaut `400` et le code interne associé vaut `1000`, qui conduit à une erreur spécifique.
+
+L'extraction de `data` dans cette branche ne prouve toutefois pas que la valeur obtenue est une URL vidéo exploitable. Aucune réponse serveur positive n'a été obtenue pendant la présente analyse statique.
+
+**Réponse HTTP non-200**
+
+Cette branche enregistre le statut HTTP et lit le corps pour en extraire le code JSON.
+
+Elle ne suit pas le chemin d'extraction de `data` décrit dans la branche HTTP 200. Il serait donc incorrect d'affirmer qu'un code applicatif égal à `1` conduit ici à la récupération du champ `data`.
 
 **Conséquence**
 
@@ -4299,11 +4312,13 @@ Dans le chemin Ktor, la réponse est désérialisée par le modèle `Lx9i`, dont
 
 Cette preuve propre au chemin Ktor ne doit pas être transposée automatiquement au parseur `WyzeEventNet.z()`.
 
-Aucune réponse serveur positive n'a été obtenue pendant la présente analyse statique.
+**Conclusion :** le code de l'application prévoit bien une extraction de `data` dans la branche HTTP 200 lorsque le code applicatif vaut `1`. Cela ne démontre ni qu'une telle réponse a été reçue, ni que `data` contient une URL exploitable, ni qu'un clip peut être récupéré.
 
-### 22.19 Distinction avec le chemin Ktor de Replay v4
+### 22.19 Distinction entre les chemins Ktor et WyzeEventNet, et découverte de requestDownloadUrlV2
 
-Les analyses précédentes ont établi un chemin Ktor distinct :
+Les analyses précédentes ont établi deux implémentations distinctes de l'endpoint Replay v4.
+
+**A. Chemin Ktor**
 
 ```text
 EventGroupViewModel
@@ -4333,7 +4348,9 @@ https://kvs-service.wyzecam.com/app/v4/replay_url
 
 Elle ajoute `Authorization` et les paramètres URL au moyen des mécanismes Ktor précédemment étudiés.
 
-Le chemin `WyzeEventNet.u()` utilise quant à lui :
+La réponse est désérialisée dans le modèle Ktor prévu à cet effet. La coroutine vérifie le code applicatif et la présence d'une valeur `data` non vide avant de produire un résultat positif.
+
+**B. Chemin WyzeEventNet**
 
 ```text
 WyzeEventNet.u(...)
@@ -4347,25 +4364,78 @@ WyzeEventNet.u(...)
     -> WyzeEventNet.z(Response)
 ```
 
-Les deux chemins sont présents dans l'APK. Le second fait intervenir le mécanisme natif de Signature2 décrit dans cette section.
+Ce chemin construit lui aussi une requête GET vers `/app/v4/replay_url`. Il utilise le mécanisme Signature2 étudié précédemment et transmet la réponse à `WyzeEventNet.z(Response)`.
 
-Il n'est pas démontré que la coroutine Ktor appelle ce mécanisme natif. Il n'est pas non plus démontré que `WyzeEventNet.u()` est systématiquement utilisé pour toutes les opérations Replay v4.
+**C. Découverte du parcours requestDownloadUrlV2**
 
-Les deux chemins doivent donc rester séparés dans le journal tant que leur éventuel raccord à l'exécution n'a pas été établi.
+L'analyse de `WyzeEventManager$requestDownloadUrlV2$2` a permis de reconstituer le parcours suivant :
+
+1. La coroutine appelle `C(deviceId, eventId)` pour récupérer les données actuelles de l'événement.
+2. Elle abandonne si l'événement récupéré est nul.
+3. Elle vérifie que l'événement n'est pas un événement live.
+4. Elle évalue `h(event)`, qui détermine si l'événement possède une ressource reconnue pour le parcours KVS/WVS.
+5. Lorsque `h(event)` est vrai, elle appelle le wrapper `Q(...)`.
+6. `Q(...)` est un wrapper Kotlin de paramètres par défaut : avec le masque observé égal à `2`, le booléen omis reçoit la valeur `true`.
+7. `Q(...)` appelle alors `O(event, true, continuation)`.
+8. Dans cette branche, `O(...)` appelle `WyzeEventNet.u(...)` et examine l'URL renvoyée, notamment pour vérifier qu'elle utilise HTTPS.
+
+Ce parcours établit donc un appel statique de `requestDownloadUrlV2$2` vers `Q()`, puis `O()`, et enfin `WyzeEventNet.u()` lorsque le test `h(event)` est positif.
+
+Il ne démontre pas que ce parcours a été exécuté pour l'événement réel `GW_BE1`, ni que le serveur a renvoyé une URL.
+
+**D. Branche alternative de requestDownloadUrlV2**
+
+Lorsque `h(event)` est faux, la coroutine `requestDownloadUrlV2$2` examine directement `event.getFileList()` et sélectionne une entrée de type `0` dont l'URL est HTTPS.
+
+Cette branche ne doit pas être confondue avec la branche alternative présente dans `O(...)` : dans cette dernière, le parcours de repli après `C(deviceId,eventId)` examine une entrée de type `2`.
+
+Les deux sélections de `fileList` appartiennent à des chemins différents et utilisent des valeurs de type différentes.
+
+**E. Limites de la conclusion**
+
+Les deux implémentations Replay v4 — Ktor et WyzeEventNet — restent distinctes dans le code examiné.
+
+La découverte de `requestDownloadUrlV2` établit un raccord entre cette coroutine et `WyzeEventNet.u()` dans la branche où `h(event)` est vrai. Elle ne démontre pas que le chemin Ktor appelle `WyzeEventNet.u()`, ni que les deux implémentations partagent leur mécanisme de signature.
+
+La relation entre ce parcours de récupération d'URL et le parcours de préchargement Media3 est traitée séparément en §23.
+
+Aucun appel réseau Wyze n'a été effectué pour cette analyse.
 
 ### 22.20 Relation avec la ressource KVS et resource_version
 
-Les analyses précédentes ont établi que le ViewModel sélectionne une ressource identifiée comme `kvs`, récupère ses bornes temporelles et transmet sa version à la méthode repository Ktor.
+Deux observations statiques distinctes concernent la sélection des ressources KVS.
 
-La valeur de version est convertie de long en entier avant son ajout au paramètre `resource_version`.
+**Chemin ViewModel / Ktor**
 
-La méthode `WyzeEventNet.u()` reçoit également un entier `resource_version` et l'ajoute aux paramètres de la requête Replay v4.
+Le ViewModel sélectionne une ressource dont le type est `kvs`, récupère ses bornes temporelles et transmet sa version à la méthode repository Ktor.
 
-Ces observations montrent que les deux chemins prennent en compte une version de ressource KVS.
+La valeur est lue depuis le modèle de ressource, convertie de long en entier, puis ajoutée au paramètre `resource_version` de la requête Replay v4.
 
-Elles ne démontrent toutefois pas que la ressource KVS v3 observée pour `GW_BE1` est effectivement acceptée par le service Replay v4, ni que les deux chemins utilisent la même représentation de requête ou la même signature.
+**Chemin WyzeEventManager / WyzeEventNet**
 
-La compatibilité effective de la ressource KVS v3 avec le service Replay reste à vérifier.
+La méthode `WyzeEventManager.h(event)` reconnaît les ressources de type `wvs` et `kvs`.
+
+Pour une ressource `kvs`, le filtre examiné ne limite pas l'acceptation applicative aux seules versions 5 ou 6. La ressource KVS v3 observée pour `GW_BE1` satisfait donc ce filtre de type au niveau de l'application.
+
+Lorsque ce filtre est positif dans `requestDownloadUrlV2$2`, le parcours passe par `Q()`, puis `O()`, qui appelle `WyzeEventNet.u()` avec la version de ressource transmise comme entier `resource_version`.
+
+**Portée exacte**
+
+Ces éléments établissent que :
+
+- le chemin Ktor sait transmettre la version de la ressource sélectionnée ;
+- le filtre applicatif `h(event)` ne rejette pas une ressource KVS uniquement parce que sa version vaut 3 ;
+- le parcours `requestDownloadUrlV2` peut donc atteindre statiquement l'appel Replay v4 de `WyzeEventNet.u()` avec une ressource KVS v3, si les autres conditions du parcours sont satisfaites.
+
+Ils ne démontrent pas :
+
+- que `requestDownloadUrlV2` a effectivement été invoqué pour l'événement `GW_BE1` étudié ;
+- que le serveur Replay v4 accepte la version 3 ;
+- que la requête aboutit ;
+- qu'une URL exploitable est renvoyée ;
+- que le chemin Ktor et le chemin WyzeEventNet produisent des requêtes ou des signatures identiques.
+
+**Conclusion :** KVS v3 passe le filtre applicatif `h(event)` dans le parcours étudié. La compatibilité serveur de cette version reste non démontrée.
 
 ### 22.21 Matrice des preuves et des limites
 
@@ -4409,6 +4479,19 @@ La compatibilité effective de la ressource KVS v3 avec le service Replay reste 
 | Le mécanisme est utilisé par toutes les requêtes Replay v4 | Non démontré |
 | Le chemin Ktor utilise nécessairement le même mécanisme natif | Non démontré |
 | La ressource KVS v3 de `GW_BE1` est acceptée par le service Replay | Non démontré |
+| `requestDownloadUrlV2$2` recharge l'événement par `C(deviceId,eventId)` | Établi statiquement |
+| `requestDownloadUrlV2$2` vérifie que l'événement n'est pas live | Établi statiquement |
+| Le wrapper `Q()` applique la valeur par défaut `true` au booléen avec le masque observé égal à 2 | Établi statiquement |
+| Lorsque `h(event)` est vrai, `requestDownloadUrlV2$2` passe par `Q()`, `O()` puis `WyzeEventNet.u()` | Établi statiquement |
+| `h(event)` reconnaît les ressources de type `kvs` sans filtre limitant aux seules versions 5 ou 6 | Établi statiquement |
+| Une ressource KVS v3 satisfait le filtre applicatif `h(event)` | Établi statiquement |
+| La branche `h(event) == false` de `requestDownloadUrlV2$2` sélectionne un `fileList` de type 0 | Établi statiquement |
+| Le repli distinct de `O()` sélectionne un `fileList` de type 2 | Établi statiquement |
+| `requestDownloadUrlV2` a été exécuté pour l'événement réel GW_BE1 | Non démontré |
+| Le serveur Replay v4 accepte effectivement `resource_version: 3` | Non démontré |
+| Une URL renvoyée par `requestDownloadUrlV2` a été obtenue | Non démontré |
+| Le parcours Media3 utilise nécessairement l'URL issue de `requestDownloadUrlV2` | Non démontré |
+| Le téléchargement Media3 produit nécessairement un fichier MP4 autonome | Non démontré |
 | Une URL de lecture exploitable a été obtenue | Non démontré |
 | Un manifeste ou un clip a été récupéré | Non démontré |
 
@@ -4441,9 +4524,229 @@ La prochaine vérification doit rester statique et porter sur les différences e
 
 Les secrets, clés natives, données déchiffrées et matériaux de dérivation restent exclus du journal public.
 
-## 23. FICHE DE REPRISE AUTONOME — ÉTAT AU 28 NOVEMBRE 2026
+## 23. Parcours requestDownloadUrlV2 et préchargement Media3 — 2 décembre 2026
 
-### 23.1. Objet et priorité du projet
+### 23.1 Périmètre de cette analyse
+
+Cette analyse statique complémentaire porte sur deux éléments de l'APK Wyze 3.26.0.1046 :
+
+- le parcours `WyzeEventManager.requestDownloadUrlV2` ;
+- le mécanisme de préchargement vidéo de `WyzeMediaPlayer`, fondé sur Media3.
+
+L'objectif est de déterminer si le parcours de récupération d'une URL Replay v4 peut être relié au mécanisme de téléchargement utilisé par le lecteur.
+
+Les éléments examinés proviennent des cross-references DEX et des extraits de méthodes analysés localement sur le Mac mini.
+
+Aucun code de l'application n'a été exécuté. Aucun appel réseau Wyze n'a été effectué. Aucun téléchargement vidéo n'a été tenté.
+
+### 23.2 Parcours de requestDownloadUrlV2
+
+L'analyse de `WyzeEventManager$requestDownloadUrlV2$2` permet de reconstituer le parcours suivant :
+
+1. La coroutine appelle `C(deviceId,eventId)` pour récupérer les données actuelles de l'événement.
+2. Elle abandonne si l'événement récupéré est nul.
+3. Elle vérifie que l'événement n'est pas live.
+4. Elle évalue `h(event)`.
+5. Lorsque `h(event)` est vrai, elle appelle le wrapper `Q(...)`.
+6. `Q(...)` est un wrapper Kotlin de paramètres par défaut. Avec le masque observé égal à `2`, le booléen omis reçoit la valeur `true`.
+7. `Q(...)` appelle alors `O(event,true,continuation)`.
+8. Dans cette branche, `O(...)` appelle `WyzeEventNet.u(...)`.
+9. Le résultat est examiné sous la forme `WyzeEventVideoUrlData`, avec notamment une vérification de l'URL HTTPS.
+
+Le parcours statique est donc :
+
+```text
+requestDownloadUrlV2$2
+    -> C(deviceId,eventId)
+    -> vérification événement non-live
+    -> h(event)
+    -> Q(event, booléen par défaut true)
+    -> O(event, true, continuation)
+    -> WyzeEventNet.u(...)
+    -> WyzeEventVideoUrlData
+```
+
+Cette chaîne établit un raccord entre `requestDownloadUrlV2$2` et le chemin natif `WyzeEventNet.u()` lorsque le test `h(event)` est positif.
+
+Elle ne démontre pas que cette coroutine a été exécutée pour l'événement réel `GW_BE1`, ni que le serveur a renvoyé une URL.
+
+### 23.3 Filtre applicatif des ressources KVS
+
+La méthode `WyzeEventManager.h(event)` reconnaît les ressources de type `wvs` et `kvs`.
+
+Pour une ressource de type `kvs`, le filtre examiné ne limite pas l'acceptation applicative aux seules versions 5 ou 6.
+
+La ressource KVS v3 observée pour `GW_BE1` satisfait donc ce filtre de type au niveau de l'application.
+
+Lorsque ce filtre est positif, `requestDownloadUrlV2$2` peut atteindre le parcours `Q()` → `O()` → `WyzeEventNet.u()`.
+
+Cette conclusion porte uniquement sur le filtre applicatif. Elle ne prouve pas que le serveur Replay v4 accepte `resource_version: 3`.
+
+### 23.4 Distinction entre les deux branches de fileList
+
+Deux parcours alternatifs doivent être distingués.
+
+**Branche de requestDownloadUrlV2$2 lorsque `h(event)` est faux**
+
+La coroutine examine directement `event.getFileList()` et sélectionne une entrée de type `0` dont l'URL est HTTPS.
+
+**Branche de repli dans O()**
+
+Dans le parcours distinct de `O()`, après récupération ou rafraîchissement de l'événement par `C(deviceId,eventId)`, la branche alternative examine `fileList` et sélectionne une entrée de type `2` dont l'URL est HTTPS.
+
+Ces deux sélections ne sont pas interchangeables :
+
+- type `0` : branche alternative directement présente dans `requestDownloadUrlV2$2` ;
+- type `2` : branche alternative de `O()`.
+
+Il ne faut pas fusionner ces deux chemins dans une description unique du mécanisme de repli.
+
+### 23.5 Callback de requestDownloadUrlV2
+
+La coroutine `WyzeEventManager$requestDownloadUrlV2$1` contient notamment les champs associés à :
+
+- `deviceId` ;
+- `eventId` ;
+- `SimpleCallback`.
+
+Le code examiné comprend également une méthode de callback recevant un `SimpleCallback` et un `WyzeEventVideoUrlData`.
+
+Ces éléments indiquent l'existence d'un raccord callback autour du résultat de récupération d'URL.
+
+En revanche, le parcours complet entre ce callback, son appelant concret et le consommateur final de l'URL n'est pas encore suffisamment établi.
+
+Il reste notamment à déterminer :
+
+- où `requestDownloadUrlV2` est déclenché ;
+- quelle méthode implémente le callback effectif ;
+- comment `WyzeEventVideoUrlData` est transmis au lecteur ou à un autre consommateur ;
+- si ce parcours est utilisé pour le préchargement Media3.
+
+Aucune relation directe avec `WyzeMediaPlayer.preloadEvent` ne doit être affirmée à ce stade.
+
+### 23.6 Parcours de préchargement Media3
+
+L'analyse de `WyzeMediaPlayer` a mis en évidence un mécanisme de téléchargement préalable de médias pour les événements non live.
+
+**A. Création du téléchargeur**
+
+La méthode `createDownloader(Uri,String)` :
+
+- construit un `DownloadRequest` à partir de l'URI et de la clé fournie ;
+- utilise `DefaultDownloaderFactory` de Media3 ;
+- retourne un objet `Downloader`.
+
+La méthode `createDownloadCacheFactory(String)` construit une chaîne de données reposant sur OkHttp et `CacheDataSource`.
+
+**B. Déclenchement du préchargement**
+
+La méthode `preloadEvent(PlayBackConfig,long,long)` vérifie notamment :
+
+- que le lecteur n'a pas été libéré ;
+- que l'événement n'est pas live ;
+- que l'événement n'est pas déjà en cours de lecture ou de préchargement ;
+- qu'un répertoire de cache est disponible.
+
+Elle lance ensuite la coroutine `preloadEvent$1`.
+
+**C. Récupération de l'URI et téléchargement**
+
+La coroutine `preloadEvent$1` :
+
+1. appelle `KvsViewModel.getPlayableMediaOrNull(eventId,event.getMac())` ;
+2. vérifie que le résultat est un objet `IMedia` et qu'une URI est disponible ;
+3. appelle `createDownloader(uri,eventId)` ;
+4. affecte le téléchargeur à `currentDownloader` ;
+5. installe un listener de progression ;
+6. appelle `Downloader.download(progressListener)`.
+
+Le parcours établi est donc :
+
+```text
+WyzeMediaPlayer.preloadEvent(...)
+    -> preloadEvent$1
+    -> KvsViewModel.getPlayableMediaOrNull(eventId,mac)
+    -> IMedia
+    -> IMedia.getUri()
+    -> createDownloader(uri,eventId)
+    -> Downloader.download(...)
+```
+
+**D. Origine de l'URI exposée par IMedia**
+
+L'adaptateur `KvsViewModelKt.IMedia(EventData)` construit un objet `IMedia` dont `getUri()` appelle :
+
+```text
+EventPagingSourceKt.getVideoUrl(EventData)
+```
+
+Le parcours de préchargement obtient donc son URI à travers :
+
+```text
+getPlayableMediaOrNull(...)
+    -> IMedia.getUri()
+    -> EventPagingSourceKt.getVideoUrl(EventData)
+```
+
+Le corps complet de `KvsViewModel.getPlayableMediaOrNull` et la provenance de l'URI doivent encore être examinés pour établir le mécanisme exact de résolution de cette URL.
+
+### 23.7 Ce que le préchargement Media3 démontre — et ne démontre pas
+
+**Établi statiquement :**
+
+- Wyze possède un parcours de préchargement pour les événements non live.
+- Ce parcours demande un média jouable à `KvsViewModel`.
+- L'objet `IMedia` expose une URI par `getUri()`.
+- L'URI est obtenue via `EventPagingSourceKt.getVideoUrl(EventData)`.
+- Un `Downloader` Media3 est construit à partir de cette URI.
+- La méthode `Downloader.download(...)` est appelée.
+- Un cache fondé sur OkHttp et `CacheDataSource` est prévu dans le lecteur.
+
+**Non démontré :**
+
+- que l'URI utilisée par Media3 provient de `requestDownloadUrlV2` ;
+- que `EventPagingSourceKt.getVideoUrl(EventData)` utilise `WyzeEventNet.u()` ;
+- que le chemin Media3 utilise le chemin Ktor ;
+- que l'URI désigne un fichier MP4 directement téléchargeable ;
+- que le téléchargement Media3 produit nécessairement un fichier MP4 autonome ;
+- que les données téléchargées sont des fragments DASH, un manifeste HLS/DASH ou un autre format ;
+- que le préchargement a été déclenché pour l'événement `GW_BE1` étudié.
+
+La présence de Media3 `Downloader` prouve l'existence d'un mécanisme de téléchargement de média dans l'application. Elle ne suffit pas à caractériser le format exact des données ni à démontrer une récupération vidéo autonome depuis SERVOR.
+
+### 23.8 Prochaine vérification statique
+
+La prochaine étape doit porter sur le raccord entre la résolution de l'URI et le préchargement Media3.
+
+Ordre recommandé :
+
+1. Examiner le corps complet de `KvsViewModel.getPlayableMediaOrNull(eventId,mac)` et de sa coroutine `$2`.
+2. Examiner `EventPagingSourceKt.getVideoUrl(EventData)` et identifier précisément le champ ou la méthode dont provient l'URI.
+3. Remonter les appelants de `requestDownloadUrlV2` et le callback `SimpleCallback`.
+4. Déterminer si le résultat `WyzeEventVideoUrlData` alimente directement, indirectement ou pas du tout `EventData` / `getVideoUrl`.
+5. Comparer les conditions de sélection de média dans le parcours de lecture et dans le parcours de préchargement.
+6. Rechercher si le type de média est déduit de l'URI ou imposé explicitement au téléchargeur.
+7. Conserver les preuves de classe, méthode, offset et extrait DEX pour chaque raccord.
+
+Cette vérification doit rester statique et locale.
+
+Aucun appel réseau Wyze, aucune demande de replay et aucun téléchargement de vidéo ne sont autorisés par cette analyse.
+
+### 23.9 Conclusion au 2 décembre 2026
+
+L'analyse statique a établi un parcours `requestDownloadUrlV2$2` qui, lorsque le filtre `h(event)` est positif, passe par `Q()`, `O()` puis `WyzeEventNet.u()` pour obtenir un résultat `WyzeEventVideoUrlData`.
+
+Le filtre `h(event)` accepte une ressource KVS sans restriction aux seules versions 5 ou 6. La ressource KVS v3 de `GW_BE1` satisfait donc le filtre applicatif examiné, sans que l'acceptation par le serveur soit démontrée.
+
+Un parcours distinct de préchargement Media3 a également été reconstitué : il obtient un média jouable via `KvsViewModel`, récupère une URI à travers `IMedia.getUri()` et `EventPagingSourceKt.getVideoUrl(EventData)`, puis appelle `Downloader.download(...)`.
+
+**Le raccord entre `requestDownloadUrlV2` et l'URI consommée par Media3 reste à établir.** Le format exact des données téléchargées et l'existence d'un MP4 autonome ne sont pas démontrés.
+
+**Statut :** progrès d'analyse statique uniquement ; aucun appel réseau Wyze ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucune modification de production.
+
+## 24. FICHE DE REPRISE AUTONOME — ÉTAT AU 2 DÉCEMBRE 2026
+
+### 24.1. Objet et priorité du projet
 
 Objectif principal : mettre en place sur le NAS Synology SERVOR un archivage automatique des vidéos d'événements cloud Wyze Cam Plus / Web View de la sonnette **GW_BE1 — Sonnette Grille**, avant leur expiration de la rétention cloud (environ 15 jours).
 
@@ -4455,7 +4758,7 @@ Périmètre actuel :
 - Pas de flux permanent, RTSP, ONVIF, WebRTC, capture continue ou surveillance permanente.
 - Le fonctionnement final doit être centralisé sur le NAS autant que possible, sans intervention régulière dans l'application Wyze ou dans un navigateur.
 
-### 23.2. Règles impératives de travail
+### 24.2. Règles impératives de travail
 
 Ces règles s'appliquent à tout assistant reprenant le projet, y compris ChatGPT, Claude, Gemini ou un autre outil.
 
@@ -4470,7 +4773,7 @@ Ces règles s'appliquent à tout assistant reprenant le projet, y compris ChatGP
 9. Ne pas supposer qu'une ancienne commande, une ancienne réponse ou un ancien état local est encore valable. Vérifier avant de poursuivre.
 10. L'utilisateur conserve la maîtrise des modifications du dépôt GitHub et des commits. Ne pas modifier le dépôt sans demande explicite.
 
-### 23.3. Environnement de travail
+### 24.3. Environnement de travail
 
 **Mac mini**
 - Nom : `minimac`.
@@ -4501,23 +4804,27 @@ Ces règles s'appliquent à tout assistant reprenant le projet, y compris ChatGP
   `/volume1/Wyze-Archive`
 - Aucun changement de production ne doit être entrepris sans accord.
 
-### 23.4. Référentiel documentaire
+### 24.4. Référentiel documentaire
 
 Rapport central :
 `https://github.com/testuflo-ft/docs-serveur-ia/blob/main/wyze/WYZE-AUDIT-SONNETTE-GRILLE.md`
 
-État consulté le 28 novembre 2026 :
+État de la version source consultée avant les présentes modifications :
 - Branche : `main`.
-- SHA du fichier : `177126f8fcf1b464b45c9162f0f6856cd7c984bf`.
-- Taille : 4 443 lignes.
-- Dernière section technique : §22.22.
-- Reconstruction algorithmique des buffers `key` et `encoded` : §22.13 bis.
+- SHA du fichier : `a3dfa34767c6c1943148c2b7b4f64a687e810c3e`.
+- Taille : 4 631 lignes.
+- Dernière section technique de cette version : §22.22.
+- Dernière section de reprise de cette version : §23.
 
-**Important :** ce SHA est un point de référence historique, pas une garantie que le document est toujours identique. À chaque reprise, récupérer le fichier courant et son SHA avant de travailler. Les sections §16, §18.8 et §19.7 contiennent des points de reprise plus anciens : ne pas les utiliser comme état courant sans les comparer aux dernières sections.
+**Important :** ce SHA identifie la version consultée avant les modifications documentaires du 2 décembre 2026. Il ne correspondra plus au fichier après leur intégration.
+
+À chaque nouvelle reprise, récupérer la version actuelle du rapport et relever son SHA avant de travailler.
+
+La nouvelle section §23 documente les résultats statiques concernant `requestDownloadUrlV2`, le filtre KVS et le préchargement Media3. La présente fiche §24 doit être lue en tenant compte de cette section, qui contient les conclusions les plus récentes sur ces parcours.
 
 Les preuves détaillées sont dans le rapport et dans le dossier local `evidence-replay-v4`. Les fichiers locaux doivent être vérifiés par leur présence et leurs empreintes avant d'être utilisés comme preuves.
 
-### 23.5. Résultats établis — analyse statique
+### 24.5. Résultats établis — analyse statique
 
 Les éléments suivants sont établis par l'analyse de l'APK Wyze 3.26.0.1046 et de sa bibliothèque native.
 
@@ -4553,41 +4860,60 @@ Les éléments suivants sont établis par l'analyse de l'APK Wyze 3.26.0.1046 et
 - La reconstruction est documentée en §22.13 bis et dans les sections suivantes.
 - Les valeurs secrètes et matériaux permettant de reproduire la clé ne doivent pas être recopiés dans ce document public.
 
-### 23.6. Ce qui n'est PAS démontré
+**E. Parcours requestDownloadUrlV2 et Media3 — analyse du 2 décembre 2026**
+
+- `requestDownloadUrlV2$2` recharge l'événement via `C(deviceId,eventId)`.
+- La coroutine vérifie que l'événement n'est pas live.
+- Lorsque `h(event)` est vrai, elle passe par `Q()`, puis `O()`, puis `WyzeEventNet.u()`.
+- Le filtre `h(event)` reconnaît les ressources `kvs` sans limiter l'acceptation applicative aux seules versions 5 ou 6.
+- La ressource KVS v3 satisfait donc le filtre applicatif étudié.
+- `WyzeMediaPlayer.preloadEvent` possède un parcours de préchargement non-live utilisant Media3 `Downloader`.
+- Ce parcours récupère un média jouable via `KvsViewModel.getPlayableMediaOrNull`.
+- L'objet `IMedia` expose son URI via `EventPagingSourceKt.getVideoUrl(EventData)`.
+- Le téléchargeur Media3 appelle ensuite `Downloader.download(...)`.
+
+Les preuves et les limites de ces conclusions sont détaillées en §23.
+
+### 24.6. Ce qui n'est PAS démontré
 
 Les points suivants restent ouverts et ne doivent pas être présentés comme acquis :
 
 1. Le succès d'une requête Replay v4 avec les paramètres d'un événement réel de la sonnette.
 2. La validité de la signature reconstruite auprès du serveur Wyze.
-3. Le raccordement effectif du chemin Ktor à `WyzeEventNet.u()`. Ce sont deux chemins identifiés, mais leur relation exacte n'est pas établie.
-4. La compatibilité opérationnelle entre les ressources KVS v3 observées dans les événements et le endpoint Replay v4.
-5. La forme exacte et le contenu de la valeur `data` d'une réponse positive réelle.
+3. L'acceptation effective de `resource_version: 3` par le serveur Replay v4.
+4. L'exécution réelle de `requestDownloadUrlV2` pour l'événement GW_BE1 étudié.
+5. L'obtention d'une URL Replay v4 exploitable.
 6. La durée de validité d'une éventuelle URL de replay.
-7. Le mécanisme exact de récupération des octets vidéo une fois l'URL obtenue.
-8. Le format réel des données vidéo récupérées : fichier direct, fragments, manifeste ou autre mécanisme.
-9. La reconstruction complète et la validation d'un MP4 à partir d'une vidéo Wyze réelle.
-10. La possibilité d'effectuer l'ensemble du processus de manière autonome depuis SERVOR.
+7. Le raccord entre le résultat `WyzeEventVideoUrlData` de `requestDownloadUrlV2` et l'URI consommée par le préchargement Media3.
+8. Le rôle exact de `EventPagingSourceKt.getVideoUrl(EventData)` dans la résolution de cette URI.
+9. Le format réel des données téléchargées par Media3 : fichier direct, manifeste, fragments ou autre mécanisme.
+10. La production d'un fichier MP4 autonome par le parcours Media3.
+11. La reconstruction complète et la validation d'un MP4 à partir d'une vidéo Wyze réelle.
+12. La possibilité d'effectuer l'ensemble du processus de manière autonome depuis SERVOR.
 
-**Une analyse statique, même complète, ne démontre pas que le serveur acceptera la requête.**
+**Une analyse statique, même complète, ne démontre ni l'acceptation d'une requête par le serveur, ni l'obtention d'une vidéo réelle.**
 
-### 23.7. Prochaine étape technique recommandée
+Les conclusions établies et leurs limites sont détaillées en §§22 et 23.
 
-La prochaine étape doit rester une analyse statique ciblée :
+### 24.7. Prochaine étape technique recommandée
 
-**Comparer précisément le chemin Ktor et le chemin `WyzeEventNet.u()` pour comprendre pourquoi l'application contient deux implémentations du même endpoint Replay v4 et déterminer laquelle est effectivement utilisée par le parcours de lecture vidéo.**
+La prochaine étape doit rester une analyse statique ciblée sur le raccord entre la récupération d'URL et le préchargement Media3.
 
-Travail attendu :
-1. Repartir des callsites déjà identifiés dans le DEX.
-2. Remonter les appels et les dépendances de chaque implémentation.
-3. Identifier les conditions de sélection du chemin utilisé.
-4. Comparer les paramètres, les en-têtes, la construction de la signature et le traitement de la réponse.
-5. Identifier les différences qui pourraient expliquer des comportements distincts.
-6. Déterminer si les deux chemins sont indépendants, alternatifs, complémentaires ou liés par une couche intermédiaire.
-7. Consigner les preuves précises (fichier, classe, méthode, offset ou lignes) et distinguer les déductions des faits directement observés.
+Ordre recommandé :
 
-Ne pas lancer de requête réseau pour résoudre une incertitude statique tant que l'utilisateur n'a pas donné son accord.
+1. Examiner le corps complet de `KvsViewModel.getPlayableMediaOrNull(eventId,mac)` et de sa coroutine `$2`.
+2. Examiner `EventPagingSourceKt.getVideoUrl(EventData)` et identifier précisément la provenance de l'URI.
+3. Remonter les appelants de `requestDownloadUrlV2` et le callback `SimpleCallback`.
+4. Déterminer si `WyzeEventVideoUrlData` alimente directement ou indirectement le parcours `EventData` / `getVideoUrl`.
+5. Comparer les conditions de sélection de média dans le parcours de lecture et dans le parcours de préchargement.
+6. Identifier si le format de média est déduit de l'URI ou imposé explicitement au téléchargeur.
+7. Documenter les raccords confirmés avec les références DEX précises.
 
-### 23.8. Objectif opérationnel à terme
+Il ne faut pas reprendre comme priorité immédiate une nouvelle comparaison générale entre Ktor et `WyzeEventNet.u()` : le parcours `requestDownloadUrlV2` a désormais établi un raccord statique vers `WyzeEventNet.u()`.
+
+Ne pas lancer de requête réseau pour résoudre une incertitude statique tant que l'utilisateur n'a pas donné son accord explicite.
+
+### 24.8. Objectif opérationnel à terme
 
 Une fois l'analyse statique suffisamment consolidée et après autorisation explicite de l'utilisateur, le parcours de validation pourra être envisagé par étapes :
 
@@ -4604,13 +4930,13 @@ Une fois l'analyse statique suffisamment consolidée et après autorisation expl
 
 Le premier objectif opérationnel est modeste mais décisif : **obtenir et valider une seule vidéo réelle de la Sonnette Grille.** L'automatisation et les autres caméras viennent après.
 
-### 23.9. Protocole de reprise par un nouvel assistant
+### 24.9. Protocole de reprise par un nouvel assistant
 
 À chaque nouvelle session :
 
-1. Lire intégralement la présente fiche §23.
+1. Lire intégralement la présente fiche §24, puis la section technique récente §23.
 2. Récupérer la version actuelle du rapport GitHub et relever son SHA.
-3. Lire les dernières sections du rapport, en particulier §21 et §22, ainsi que les éventuelles sections ajoutées après cette fiche.
+3. Lire les dernières sections du rapport, en particulier §§21 à 23, ainsi que les éventuelles sections ajoutées après la présente fiche.
 4. Comparer les conclusions récentes avec celles de cette fiche. En cas de contradiction, privilégier les preuves les plus récentes et les plus directement vérifiables.
 5. Vérifier la présence des fichiers locaux nécessaires avant de demander à l'utilisateur de les rechercher.
 6. Vérifier les empreintes des fichiers de preuve lorsqu'elles sont disponibles.
@@ -4621,10 +4947,19 @@ Le premier objectif opérationnel est modeste mais décisif : **obtenir et valid
 11. Consigner toute nouvelle conclusion dans le rapport avec sa preuve, son niveau de certitude et ses limites.
 12. Ne jamais prétendre qu'une opération réseau, un téléchargement ou une modification a été effectué si ce n'est pas le cas.
 
-### 23.10. Principe directeur
+### 24.10. Principe directeur
 
-La priorité est désormais de transformer les résultats de rétro-ingénierie en une récupération vidéo réelle, sans brûler les étapes.
+La priorité est désormais de relier statiquement le parcours de récupération d'URL Replay v4 au parcours de préchargement Media3, afin de comprendre comment l'application obtient l'URI réellement consommée par son téléchargeur.
 
-Il faut avancer vers un premier téléchargement effectif, mais ne pas sacrifier la sécurité du compte Wyze, la stabilité du NAS ou la qualité des preuves pour aller plus vite.
+Le parcours `requestDownloadUrlV2` atteint `WyzeEventNet.u()` lorsque le filtre applicatif `h(event)` est positif. Le préchargement Media3 obtient séparément une URI via `KvsViewModel` et `EventPagingSourceKt.getVideoUrl(EventData)`.
 
-**État au 28 novembre 2026 :** mécanisme de signature reconstitué statiquement ; chemins Replay v4 identifiés ; récupération réelle d'une vidéo non démontrée ; aucun nouveau test réseau autorisé par cette fiche.
+Le raccord entre ces deux parcours n'est pas démontré.
+
+Il faut poursuivre l'analyse sans confondre :
+- compatibilité du filtre applicatif ;
+- acceptation par le serveur Wyze ;
+- obtention d'une URL réelle ;
+- téléchargement de données vidéo ;
+- reconstruction d'un MP4 autonome.
+
+**État au 2 décembre 2026 :** parcours `requestDownloadUrlV2` relié statiquement à `WyzeEventNet.u()` ; ressource KVS v3 acceptée par le filtre applicatif étudié ; préchargement Media3 identifié ; raccord entre les deux parcours non établi ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucune modification de production.
