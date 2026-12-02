@@ -238,11 +238,11 @@ La méthode `signature2` et son HMAC-MD5 concernent les appels Ex Services. Il n
 
 Fiche Chrome Web Store :
 
-https://chromewebstore.google.com/detail/optimyze-wyze-events-down/kafelmbogbomkiliailedndknecjak
+https://chromewebstore.google.com/detail/optimyze-wyze-events-down/kafelmbogbomkiliailedndiknnecjak
 
 Identifiant :
 
-`kafelmbogbomkiliailedndiknecjak`
+`kafelmbogbomkiliailedndiknnecjak`
 
 Version examinée : 0.5.1.
 
