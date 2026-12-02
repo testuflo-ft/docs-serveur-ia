@@ -1304,6 +1304,21 @@ Interprétation :
 - Aucun clip n'a été téléchargé.
 
 ### 8.2 Analyse statique de l'endpoint KVS Replay v4 — 25 novembre 2026
+L'APK Wyze 3.26.0.1046 contient un parcours de récupération d'URL Replay v4 utilisant l'endpoint :
+
+`https://kvs-service.wyzecam.com/app/v4/replay_url`
+
+L'analyse statique a identifié deux implémentations distinctes de cet endpoint :
+
+- un parcours fondé sur Ktor, déclenché depuis `EventGroupViewModel` et `EventGroupRepositoryRemoteImplementation` ;
+- un parcours fondé sur `WyzeEventNet.u()`, utilisant le mécanisme de signature Signature2.
+
+Le premier parcours transmet notamment les paramètres `device_id`, `product_model`, `start_time`, `end_time`, `is_live` et `resource_version`.
+
+Les deux implémentations et leurs différences sont détaillées en section 22. À ce stade, aucune réponse positive du serveur ni aucune URL réelle exploitable n'ont été obtenues.
+
+La sous-section suivante détaille la remontée de la valeur de version jusqu'au paramètre `resource_version`.
+
 ### 8.3 Remontée du paramètre `resource_version` jusqu'à la ressource KVS
 L'analyse du DEX de l'APK Wyze 3.26.0.1046 (versionCode 62746) permet désormais de remonter le paramètre `resource_version` jusqu'à l'objet ressource sélectionné par le ViewModel.
 
@@ -4829,7 +4844,7 @@ Les preuves détaillées sont dans le rapport et dans le dossier local `evidence
 Les éléments suivants sont établis par l'analyse de l'APK Wyze 3.26.0.1046 et de sa bibliothèque native.
 
 **A. Ressource KVS**
-- Le serializer `Lepu$a` enregistre `resource_version` à l'index 1.
+- Le serializer `Lepu$a` enregistre le champ de version comme deuxième élément de sérialisation (index 1 selon l'ordre d'enregistrement) ; son nom JSON exact n'est pas identifié.
 - `Lepu.g()` retourne cette valeur sous forme de `long`.
 - Le ViewModel la convertit en `int` avant de la transmettre au repository.
 - La valeur est transmise comme paramètre `resource_version`.
@@ -4850,7 +4865,8 @@ Les éléments suivants sont établis par l'analyse de l'APK Wyze 3.26.0.1046 et
 - Il utilise le même endpoint `/app/v4/replay_url`.
 - Il ajoute les paramètres de requête identifiés et un en-tête Authorization.
 - La réponse passe par `WyzeEventNet.z(Response)`.
-- Les traitements des réponses HTTP non 200 et HTTP 200 ont été analysés partiellement et sont documentés dans la section 22.
+- Le traitement des réponses HTTP 200 et non-200 est analysé : l'extraction de `data` intervient dans la branche HTTP 200 lorsque le code applicatif vaut `1` ; la branche non-200 n'extrait pas ce champ.
+- Cette analyse statique ne démontre pas qu'une URL exploitable a été renvoyée par le serveur.
 
 **D. Signature2**
 - Le chemin de construction de la signature a été suivi dans `GetBuilder.build()`, `WpkSignature2Service`, `WpkSecurityUtil` et la bibliothèque native.
