@@ -4195,6 +4195,7 @@ Deux méthodes de `MD5` ont été identifiées :
 - `MD5::getHash()`, à l’offset `0x18570`, convertit les 16 octets du digest en une chaîne hexadécimale minuscule de 32 caractères.
 
 Cette distinction évite de confondre le digest binaire intermédiaire avec sa représentation hexadécimale.
+La sortie textuelle de la signature est transmise à Java par la fonction JNI au moyen de `NewStringUTF`.
 
 #### Formule reconstituée
 
@@ -4457,7 +4458,13 @@ Ils ne démontrent pas :
 | Un autre overload retourne les 16 octets bruts | Établi |
 | Le HMAC reçoit `sortedParams` comme message | Établi |
 | Le HMAC reçoit le second MD5 hexadécimal comme clé | Établi |
-| `initKey()` parcourt 127 enregistrements statiques | Établi |
+| Le bloc interne utilise `ipad = 0x36` | Établi |
+| Le bloc externe utilise `opad = 0x6a` (variante non standard) | Établi |
+| Le bloc externe utilise la constante standard `0x5c` | Non : le désassemblage montre `0x6a` |
+| `initKey()` traite une table statique de 508 enregistrements (pas `0x190`) | Établi |
+| `initKC()` traite une table distincte de deux enregistrements (pas `0x258`) | Établi |
+| Les maps natives de `initKey()` et `initKC()` sont distinctes | Établi statiquement |
+| Les appels directs à `initKey()` et `initKC()` ont été trouvés dans le désassemblage filtré | Non : recherche directe sans résultat ; mécanisme d'initialisation encore à établir |
 | La reconstruction utilise les opérations XOR décrites | Établi |
 | La reconstruction utilise Base64 puis XXTEA | Établi |
 | Le déchiffrement vérifie la longueur de sortie | Établi |
@@ -4488,22 +4495,28 @@ Ils ne démontrent pas :
 | Une URL de lecture exploitable a été obtenue | Non démontré |
 | Un manifeste ou un clip a été récupéré | Non démontré |
 
-### 22.22 Conclusion et statut au 28 novembre 2026
+### 22.22 Conclusion et statut au 3 décembre 2026
 
 L'analyse statique a permis de reconstituer le mécanisme de génération de Signature2 utilisé par le chemin `WpkSignature2Service`, et de le raccorder à son appelant `WyzeEventNet.u()`.
 
-Le mécanisme cryptographique comporte les opérations distinctes suivantes :
+Le mécanisme comporte les opérations distinctes suivantes :
 
-1. insertion d'un nonce temporel dans le JSON des paramètres ;
-2. ordonnancement des clés et construction de `sortedParams` ;
-3. calcul indépendant de `requestid` à partir du nonce initial du Builder ;
-4. calcul de `MD5(appId)` et recherche de l'entrée correspondante dans la table native ;
-5. concaténation du jeton d'accès et de la valeur applicative récupérée ;
-6. second MD5 et conversion de son résultat en 32 caractères hexadécimaux minuscules ;
-7. HMAC-MD5 de `sortedParams` avec cette représentation hexadécimale comme clé ;
-8. insertion de `Signature2` dans les en-têtes de la requête.
+1. Insertion d'un nonce temporel dans le JSON des paramètres.
+2. Ordonnancement des clés et construction de `sortedParams`.
+3. Calcul indépendant de `requestid` à partir du nonce initial du Builder.
+4. Calcul de `MD5(appId)` et recherche de l'entrée correspondante dans la map native.
+5. Concaténation du jeton d'accès et de la valeur applicative récupérée.
+6. Second MD5 et conversion de son résultat en 32 caractères hexadécimaux minuscules.
+7. Calcul du Wyze HMAC-MD5 de `sortedParams`, avec `ipad = 0x36` et `opad = 0x6a`.
+8. Insertion de `Signature2` dans les en-têtes de la requête.
 
-La préparation de la table native, le décodage Base64, le déchiffrement XXTEA et la fonction HMAC-MD5 ont été examinés statiquement. Une vérification indépendante hors ligne a confirmé la longueur de sortie attendue pour l'entrée étudiée.
+La fonction HMAC native ne doit pas être décrite comme un HMAC-MD5 standard : le bloc externe est XORé avec `0x6a`, et non avec la constante standard `0x5c`.
+
+La table utilisée par `initKey` comporte 508 enregistrements espacés de `0x190` octets. L'entrée correspondant à l'identifiant applicatif étudié a été localisée en §22.14 ; le décodage Base64 et le déchiffrement XXTEA ont été examinés en §22.15.
+
+Une seconde fonction, `initKC()`, utilise une table distincte de deux enregistrements espacés de `0x258` octets et une map native distincte.
+
+La recherche des appels directs à `initKey` et `initKC` dans le désassemblage filtré n'a pas donné de résultat. Le mécanisme et l'ordre de leur initialisation ne sont donc pas encore établis.
 
 Le raccord avec `WyzeEventNet.u()` établit la construction d'une requête GET vers `/app/v4/replay_url`, avec les six paramètres documentés et l'en-tête `Authorization`. La réponse est ensuite traitée par `WyzeEventNet.z(Response)`, dont les branches HTTP 200 et non-200 ne doivent pas être confondues.
 
@@ -4511,9 +4524,9 @@ Cette reconstitution ne démontre pas l'acceptation de la signature par le serve
 
 Elle ne démontre pas non plus que le chemin Ktor utilise le même mécanisme natif, ni que la ressource KVS v3 de `GW_BE1` est acceptée par le service Replay.
 
-**Statut au 28 novembre 2026 :** mécanisme de Signature2 reconstitué statiquement pour le chemin `WpkSignature2Service` et raccordé à l'appelant `WyzeEventNet.u()` ; traitement de la réponse analysé avec des limites explicites ; aucune validation serveur ; aucun appel réseau ; aucune récupération vidéo ; aucun changement de production.
+**Statut au 3 décembre 2026 :** chaîne Java/native de Signature2 reconstituée statiquement ; variante Wyze HMAC-MD5 identifiée avec `opad = 0x6a` ; table `initKey` de 508 entrées et table distincte `initKC` de deux entrées caractérisées ; déclenchement des fonctions d'initialisation encore à établir ; aucune validation serveur ; aucun appel réseau ; aucune récupération vidéo ; aucun changement de production.
 
-La prochaine vérification doit rester statique et porter sur les différences entre les deux chemins Replay v4, ainsi que sur les éléments encore non démontrés concernant la réponse et la compatibilité de la ressource KVS v3.
+La prochaine vérification statique doit déterminer comment les tables natives sont initialisées, puis reprendre le raccord entre le parcours de récupération d'URL et le préchargement Media3.
 
 Les secrets, clés natives, données déchiffrées et matériaux de dérivation restent exclus du journal public.
 
@@ -4959,10 +4972,15 @@ Les éléments suivants sont établis par l'analyse de l'APK Wyze 3.26.0.1046 et
 **D. Signature2**
 - Le chemin de construction de la signature a été suivi dans `GetBuilder.build()`, `WpkSignature2Service`, `WpkSecurityUtil` et la bibliothèque native.
 - La fonction native `getSignatureByString` a été désassemblée.
-- Le rôle de MD5, de HMAC-MD5 et de la chaîne `sortedParams` a été établi.
-- La construction algorithmique des buffers internes a été reconstituée.
-- La reconstruction est documentée en §22.13 bis et dans les sections suivantes.
-- Les valeurs secrètes et matériaux permettant de reproduire la clé ne doivent pas être recopiés dans ce document public.
+- `getSortParams(JSONObject)` trie les clés et construit la chaîne `sortedParams`, transmise comme message au HMAC.
+- Le secret applicatif est recherché dans une map native à partir de `MD5(appId)`, puis concaténé après `access_token`.
+- Le second MD5 fournit une chaîne hexadécimale minuscule de 32 caractères utilisée comme clé HMAC.
+- La fonction native `hmac<MD5>` utilise `ipad = 0x36` et `opad = 0x6a` : il s'agit d'une variante Wyze non standard, et non du HMAC-MD5 standard.
+- `initKey` traite une table de 508 enregistrements ; `initKC()` traite une table distincte de deux enregistrements et une autre map.
+- La recherche d'appels directs à ces deux fonctions n'a pas permis d'établir leur déclenchement ni leur ordre d'initialisation.
+- Les secrets, valeurs déchiffrées et matériaux permettant de reproduire la clé ne doivent pas être recopiés dans ce document public.
+
+Les détails, offsets et limites de preuve figurent en §§22.14 à 22.17.
 
 **E. Parcours requestDownloadUrlV2 et Media3 — analyse du 2 décembre 2026**
 
@@ -5001,9 +5019,21 @@ Les conclusions établies et leurs limites sont détaillées en §§22 et 23.
 
 ### 24.7. Prochaine étape technique recommandée
 
-La prochaine étape doit rester une analyse statique ciblée sur le raccord entre la récupération d'URL et le préchargement Media3.
+La prochaine étape immédiate reste une analyse statique, sans exécution de la bibliothèque et sans appel réseau.
 
-Ordre recommandé :
+**Priorité 1 — comprendre l'initialisation des tables Signature2**
+
+1. Examiner `JNI_OnLoad` et les éventuels constructeurs natifs de la bibliothèque.
+2. Rechercher les références indirectes ou les pointeurs de fonction associés à `initKey` et `initKC()`.
+3. Déterminer si les deux fonctions sont déclenchées au chargement de la bibliothèque ou lors d'un premier appel.
+4. Confirmer l'ordre d'initialisation et la disponibilité de la map consultée par `getSignatureByString`.
+5. Conserver séparément les deux tables et leurs maps ; ne pas déduire que `initKC()` participe à Signature2 sans preuve.
+
+La recherche des instructions d'appel directes `bl 0x158c0` et `bl 0x16ec8` n'a renvoyé aucun résultat dans le désassemblage filtré. Il faut donc examiner `JNI_OnLoad`, les constructeurs et les mécanismes d'initialisation indirects plutôt que répéter la même recherche.
+
+**Priorité 2 — reprendre le raccord avec Media3**
+
+Après clarification de l'initialisation native :
 
 1. Examiner le corps complet de `KvsViewModel.getPlayableMediaOrNull(eventId,mac)` et de sa coroutine `$2`.
 2. Examiner `EventPagingSourceKt.getVideoUrl(EventData)` et identifier précisément la provenance de l'URI.
@@ -5011,9 +5041,8 @@ Ordre recommandé :
 4. Déterminer si `WyzeEventVideoUrlData` alimente directement ou indirectement le parcours `EventData` / `getVideoUrl`.
 5. Comparer les conditions de sélection de média dans le parcours de lecture et dans le parcours de préchargement.
 6. Identifier si le format de média est déduit de l'URI ou imposé explicitement au téléchargeur.
-7. Documenter les raccords confirmés avec les références DEX précises.
 
-Il ne faut pas reprendre comme priorité immédiate une nouvelle comparaison générale entre Ktor et `WyzeEventNet.u()` : le parcours `requestDownloadUrlV2` a désormais établi un raccord statique vers `WyzeEventNet.u()`.
+Ne pas relancer une comparaison générale entre Ktor et `WyzeEventNet.u()` sans nouvelle question précise : les deux chemins et leurs limites sont déjà documentés en §22.
 
 Ne pas lancer de requête réseau pour résoudre une incertitude statique tant que l'utilisateur n'a pas donné son accord explicite.
 
@@ -5053,17 +5082,23 @@ Le premier objectif opérationnel est modeste mais décisif : **obtenir et valid
 
 ### 24.10. Principe directeur
 
-La priorité est désormais de relier statiquement le parcours de récupération d'URL Replay v4 au parcours de préchargement Media3, afin de comprendre comment l'application obtient l'URI réellement consommée par son téléchargeur.
+La priorité immédiate est de comprendre le mécanisme d'initialisation des deux tables natives découvertes pendant la reconstitution de Signature2 :
 
-Le parcours `requestDownloadUrlV2` atteint `WyzeEventNet.u()` lorsque le filtre applicatif `h(event)` est positif. Le préchargement Media3 obtient séparément une URI via `KvsViewModel` et `EventPagingSourceKt.getVideoUrl(EventData)`.
+- `initKey` : table de 508 enregistrements, map consultée par `getSignatureByString` ;
+- `initKC()` : table distincte de deux enregistrements, map native distincte.
 
-Le raccord entre ces deux parcours n'est pas démontré.
+La recherche des appels directs n'a pas identifié leur déclencheur. Il faut examiner `JNI_OnLoad`, les constructeurs et les éventuels mécanismes indirects, sans exécuter la bibliothèque.
+
+La reconstitution de Signature2 est avancée, mais ne vaut pas validation serveur. Le HMAC observé est une variante Wyze utilisant `ipad = 0x36` et `opad = 0x6a`, pas le HMAC-MD5 standard.
+
+Le parcours `requestDownloadUrlV2` atteint statiquement `WyzeEventNet.u()` lorsque le filtre applicatif `h(event)` est positif. Le préchargement Media3 obtient séparément une URI via `KvsViewModel` et `EventPagingSourceKt.getVideoUrl(EventData)`. Le raccord entre ces deux parcours n'est pas démontré.
 
 Il faut poursuivre l'analyse sans confondre :
+- initialisation des tables natives ;
 - compatibilité du filtre applicatif ;
 - acceptation par le serveur Wyze ;
 - obtention d'une URL réelle ;
 - téléchargement de données vidéo ;
 - reconstruction d'un MP4 autonome.
 
-**État au 2 décembre 2026 :** parcours `requestDownloadUrlV2` relié statiquement à `WyzeEventNet.u()` ; ressource KVS v3 acceptée par le filtre applicatif étudié ; préchargement Media3 identifié ; raccord entre les deux parcours non établi ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucune modification de production.
+**État au 3 décembre 2026 :** Signature2 reconstituée statiquement jusqu'à la variante HMAC native ; tables `initKey` et `initKC()` identifiées et distinguées, mais leur déclenchement reste à établir ; parcours `requestDownloadUrlV2` relié statiquement à `WyzeEventNet.u()` ; ressource KVS v3 acceptée par le filtre applicatif étudié ; préchargement Media3 identifié ; raccord entre les deux parcours non établi ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucune modification de production.
