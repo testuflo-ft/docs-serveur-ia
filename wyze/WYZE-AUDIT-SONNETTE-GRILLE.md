@@ -4842,21 +4842,32 @@ La branche alternative de `O()` sélectionne, quant à elle, une entrée `fileLi
 
 Ces deux sélections sont distinctes. Leur application effective à l'événement GW_BE1 dépend de la résolution préalable du filtre `h(event)`.
 
-#### 5. Conclusion et limites
+#### Conclusion corrigée — KVS3 accepté par `WyzeEventManager.h()`
 
-Le raccord entre `WssCpEventHelper.getKvsEventUrl()` et `WyzeEventManager.O()` est démontré statiquement.
+L'examen du bytecode brut de `base-classes14.dex` résout la contradiction précédente.
 
-La branche effectivement suivie par GW_BE1 KVS3 reste à déterminer, en raison de la contradiction documentaire concernant `WyzeEventManager.h(event)`.
+- `WyzeEventManager.h(WyzeEventData)` : adresse `12f2dc`, classe DEX n°773.
+- La méthode vérifie d'abord `resourceType == "wvs"` et renvoie `true` dans ce cas.
+- Pour `resourceType == "kvs"`, elle teste également les versions 5 et 6. Toutefois, si la version n'est ni 5 ni 6, l'exécution ne renvoie pas `false` : elle poursuit jusqu'à un second test de `resourceType == "kvs"`, qui renvoie `true`.
+- Le test des versions 5/6 n'est donc pas un filtre d'exclusion des autres versions KVS.
 
-Cela ne prouve pas encore :
-- qu'une URL HTTPS existe effectivement dans le `fileList` de l'événement rafraîchi ;
-- que cette URL pointe vers un MP4 autonome ;
-- que le contenu est téléchargeable directement sans mécanisme complémentaire ;
-- que cette voie permet de récupérer les événements anciens au-delà de la rétention cloud.
+Pour l'événement `GW_BE1`, dont `resource_type=kvs` et `resource_version=3`, `h(event)` renvoie donc `true`.
 
-Aucun appel réseau Wyze n'a été effectué dans le cadre de cette analyse.
+**Chaîne Cam Plus démontrée :**
 
-**Prochaine étape d'analyse :** vérifier le corps DEX de `WyzeEventManager.h(event)` et les branches de `O()` avant de déterminer si le parcours Cam Plus utilise Replay v4 ou le repli `fileList` pour KVS3.
+1. `WyzeEventManager.P(event, callback)` — adresse `130df8` — lance `WyzeEventManager$requestVideoUrl$1`.
+2. La coroutine `invokeSuspend()` — adresse `12f134` — appelle explicitement `O(event, true, continuation)` à `12f182`.
+3. `O(event, true)` — adresse `130348` — appelle `h(event)` à `13046e`.
+4. Pour KVS3, `h(event)` renvoie `true`. `O()` emprunte donc la branche Replay v4 et appelle `WyzeEventNet.u()` à `130502`, en transmettant notamment `resourceVersion` obtenu depuis `eventResources`.
+5. La branche alternative de `O()`, qui rafraîchit l'événement puis recherche une URL HTTPS dans `fileList` de type `2`, n'est pas empruntée dans ce cas.
+
+**Conclusion :** le chemin applicatif `GW_BE1 / KVS3 → P() → requestVideoUrl$1 → O() → h() → WyzeEventNet.u()` est confirmé statiquement. Cela démontre que l'application est conçue pour tenter Replay v4 avec la version 3. Cela ne démontre pas encore qu'une réponse positive du serveur est obtenue pour cet événement réel : aucune exécution réseau ni URL de lecture n'a été vérifiée dans cette analyse.
+
+**Références DEX :**
+- `h()` : `12f2dc`, instructions décisives `12f30e–12f35c`.
+- `P()` : `130df8`.
+- Coroutine `requestVideoUrl$1` : `12f134`, appel à `O()` à `12f182`.
+- `O()` : `130348`, appel à `h()` à `13046e`, appel Replay v4 à `130502`, branche alternative `fileList type 2` à partir de `1305e4`.
 
 ## 24. FICHE DE REPRISE AUTONOME — ÉTAT AU 2 DÉCEMBRE 2026
 
