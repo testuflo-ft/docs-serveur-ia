@@ -4156,132 +4156,110 @@ Cette vérification n'a nécessité ni l'exécution de la bibliothèque native n
 
 Le contenu déchiffré et les matériaux permettant de le reproduire sont volontairement exclus du document public.
 
-### 22.16 HMAC-MD5 : fonction, clé et message
+### 22.16 — Reconstitution de la fonction native hmac<MD5>
 
-La fonction native `hmac<MD5>` a été identifiée à l'offset `0x17690`.
+La fonction native `hmac<MD5>` est située à l’offset `0x17690` dans `libwyze_olive-lib.so`. Sa taille est de `0x1d0` octets. Elle est appelée par `getSignatureByString` à l’offset `0x164b0`.
 
-L'appel depuis `getSignatureByString` se situe autour de l'offset `0x164b0`.
+#### Arguments
 
-Le suivi des registres établit les rôles des deux couples pointeur/longueur transmis à la fonction :
+À l’entrée de la fonction :
 
-- `x0/x1` : pointeur et longueur du message, soit `sortedParams` ;
-- `x2/x3` : pointeur et longueur de la clé HMAC, soit la représentation hexadécimale du second MD5.
+- `x0` / `x1` : pointeur et longueur du message.
+- `x2` / `x3` : pointeur et longueur de la clé.
 
-Le sens de l'opération est donc :
+Dans l’appel observé depuis `getSignatureByString` :
 
-```text
-HMAC-MD5(
-    key = hmac_key,
-    message = sortedParams
-)
-```
+- le message est la chaîne `sortedParams` ;
+- la clé est le résultat hexadécimal de `MD5(access_token + secret)`.
 
-L'implémentation suit le mécanisme HMAC standard avec une taille de bloc MD5 de 64 octets.
+#### Fonctionnement
 
-Le désassemblage montre :
+L’analyse du désassemblage établit les opérations suivantes :
 
-1. le traitement de la longueur de la clé ;
-2. le hachage préalable de la clé si elle dépasse la taille du bloc ;
-3. la préparation du bloc de clé ;
-4. la construction du bloc XOR avec `ipad` ;
-5. le calcul MD5 interne sur le message préfixé par `ipad` ;
-6. la construction du bloc XOR avec `opad` ;
-7. le calcul MD5 externe sur le résultat interne.
+1. La fonction prépare un bloc de clé de 64 octets, initialisé à zéro.
+2. Si la clé dépasse 64 octets, elle est d’abord hachée avec MD5. Sinon, elle est copiée directement dans le bloc.
+3. Le premier bloc de travail est obtenu par XOR entre les 64 octets de clé et `0x36`.
+4. Un premier MD5 est calculé sur la concaténation de ce bloc et du message.
+5. Le second bloc de travail est obtenu par XOR entre les 64 octets de clé et `0x6a`.
+6. Un second MD5 est calculé sur la concaténation de ce bloc et du digest binaire de 16 octets produit par le premier MD5.
 
-La fonction retourne une chaîne produite par le mécanisme natif de signature. La fonction JNI transmet ce résultat à Java au moyen de `NewStringUTF`.
+Le point important est la valeur `0x6a`, chargée à l’offset `0x17794` par l’instruction `movi v0.16b, #0x6a`. Elle diffère de la valeur `0x5c` utilisée comme second pad dans le HMAC standard.
 
-### 22.17 Formules complètes des calculs
+Il ne s’agit donc pas d’un HMAC-MD5 standard, mais d’une variante propre à l’implémentation Wyze, utilisant `0x36` pour le premier pad et `0x6a` pour le second.
 
-Cette section rassemble les formules distinctes établies pendant l'analyse. Elles ne doivent pas être confondues.
+#### Distinction entre digest binaire et représentation hexadécimale
 
-**A. Nonce ajouté aux paramètres signés**
+Deux méthodes de `MD5` ont été identifiées :
 
-```text
-nonce_params = currentTimeMillis()
-paramsData["nonce"] = nonce_params
-```
+- `MD5::getHash(unsigned char*)`, à l’offset `0x18678`, écrit les 16 octets du digest binaire dans le tampon fourni. C’est cette représentation binaire qui est utilisée à l’intérieur du calcul HMAC.
+- `MD5::getHash()`, à l’offset `0x18570`, convertit les 16 octets du digest en une chaîne hexadécimale minuscule de 32 caractères.
 
-Les clés du JSON sont ensuite ordonnées et concaténées sous la forme `clé=valeur&...`.
+Cette distinction évite de confondre le digest binaire intermédiaire avec sa représentation hexadécimale.
 
-**B. requestid**
+#### Formule reconstituée
 
-La structure des appels observée dans `GetBuilder.build()` est :
+En notant `K` la chaîne hexadécimale produite par `MD5(access_token + secret)` et `M` la chaîne `sortedParams`, le calcul observé correspond à :
 
-```text
-requestid = MD5(MD5(nonce_Builder))
-```
+`inner = MD5((K XOR 0x36 sur 64 octets) || M)`
 
-`nonce_Builder` est le nonce initialisé par le constructeur de GetBuilder. Il est distinct de `nonce_params`.
+`outer = MD5((K XOR 0x6a sur 64 octets) || inner_binaire)`
 
-La représentation exacte du résultat intermédiaire du premier MD5 reste à confirmer dans le chemin qui calcule `requestid`. Il ne faut donc pas assimiler sans preuve cette formule à celle du digest hexadécimal utilisé dans le calcul natif de Signature2.
+La signature est représentée sous forme hexadécimale minuscule.
 
-**C. Recherche de la valeur applicative**
+#### Limites de cette preuve
 
-```text
-D1 = MD5(UTF8(appId))
-lookup_key = lowercase_hex(D1)
-S_app = native_table[lookup_key]
-```
+Le mécanisme cryptographique est reconstitué à partir du désassemblage natif. Cela ne démontre pas encore qu’une requête construite indépendamment sera acceptée par le serveur. La disponibilité et l’initialisation effective des secrets utilisés par cette fonction restent à documenter séparément.
 
-`D1` sert uniquement à rechercher l'entrée correspondante dans la table native.
+### 22.17 — Initialisation et stockage des secrets natifs
 
-**D. Dérivation de la clé HMAC**
+L’analyse de `libwyze_olive-lib.so` a permis d’identifier deux fonctions d’initialisation distinctes : `initKey` et `initKC`.
 
-```text
-key_material = UTF8(access_token || S_app)
-D2 = MD5(key_material)
-hmac_key = UTF8(lowercase_hex(D2))
-```
+#### Fonction `initKey`
 
-`D2` est le second MD5 du mécanisme de Signature2. Sa représentation hexadécimale minuscule, constituée de 32 caractères ASCII, devient la clé HMAC.
+- Adresse : `0x158c0`.
+- Table de données : `.rodata`, à l’adresse `0x2b68`.
+- Taille d’un enregistrement : `0x190` octets.
+- Nombre d’enregistrements : 508 (`0xc670 / 0x190`).
 
-**E. Construction du message**
+Le désassemblage montre que la fonction parcourt cette table et reconstruit des chaînes à partir de métadonnées et de données encodées.
 
-```text
-message = UTF8(sortedParams)
-```
+Pour chaque entrée, le traitement comprend notamment :
 
-`sortedParams` est la chaîne brute produite par `getSortParams(JSONObject)` après insertion du nonce et ordonnancement des clés.
+1. La reconstruction des chaînes par opérations XOR.
+2. Un décodage Base64, via `WYZE_base64_decode`.
+3. Un déchiffrement XXTEA, via `WYZE_xxtea_decrypt`.
+4. L’insertion du résultat dans une structure de type map native.
 
-**F. Signature2**
+La map utilisée par `getSignatureByString` est référencée par le pointeur global situé à l’offset `0xd48`.
 
-```text
-Signature2 = HMAC-MD5(
-    key = hmac_key,
-    message = message
-)
-```
+Dans `getSignatureByString`, la clé de recherche est `MD5(appId)`. La valeur associée est ensuite utilisée comme secret pour construire la clé du calcul de signature.
 
-En notation condensée :
+Cela établit le lien entre la table traitée par `initKey` et le mécanisme de signature, sans révéler ici les valeurs secrètes elles-mêmes.
 
-\[
-D_1=MD5(UTF8(appId))
-\]
+#### Fonction `initKC`
 
-\[
-S_{app}=NativeTable[hex_{lower}(D_1)]
-\]
+- Adresse : `0x16ec8`.
+- Table de données : `.rodata`, à l’adresse `0xf1d8`.
+- Taille d’un enregistrement : `0x258` octets.
+- Nombre d’enregistrements observés : 2.
 
-\[
-D_2=MD5(UTF8(access\_token \parallel S_{app}))
-\]
+Cette fonction applique également un traitement de reconstruction, de décodage Base64 et de déchiffrement XXTEA.
 
-\[
-K=UTF8(hex_{lower}(D_2))
-\]
+Elle alimente toutefois une structure distincte de celle utilisée par `initKey`. Les pointeurs globaux observés (`0xd50` et `0xd58`) sont différents de celui de la map consultée par `getSignatureByString` (`0xd48`).
 
-\[
-Signature2=HMAC\text{-}MD5(K,UTF8(sortedParams))
-\]
+Il ne faut donc pas confondre les deux tables ni supposer que `initKC` fournit directement le secret utilisé par `getSignatureByString`.
 
-**Distinction essentielle :**
+#### État de l'initialisation
 
-- le premier MD5 identifie l'entrée de la table native ;
-- le second MD5 dérive la clé HMAC ;
-- le HMAC-MD5 calcule la signature à partir de cette clé et de `sortedParams` ;
-- `requestid` est un calcul distinct, appliqué au nonce initial du Builder.
+Une recherche de références directes aux fonctions depuis le désassemblage a été effectuée avec :
 
-Le digest MD5 binaire de 16 octets et sa représentation hexadécimale de 32 caractères ASCII sont deux formats différents. Pour la clé HMAC de Signature2, c'est la représentation hexadécimale du second MD5 qui est utilisée.
+`xcrun llvm-objdump --arch=arm64 --disassemble libwyze_olive-lib.so | grep -B 3 -A 3 -E 'bl[[:space:]]+0x(158c0|16ec8)'`
+
+Cette recherche n'a retourné aucune occurrence.
+
+Ce résultat ne démontre pas que les fonctions ne sont jamais exécutées : leur invocation peut passer par un constructeur, une initialisation indirecte ou un autre mécanisme.
+
+**Conclusion :** les deux fonctions et leurs tables sont identifiées, et le rôle de la map de `initKey` dans le calcul de signature est établi. En revanche, le chemin exact qui déclenche leur initialisation et l'ordre d'exécution restent à déterminer.
 
 ### 22.18 WyzeEventNet.z(Response) : traitement de la réponse
 
