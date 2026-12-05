@@ -4213,14 +4213,16 @@ Le mécanisme cryptographique est reconstitué à partir du désassemblage natif
 
 ### 22.17 — Initialisation et stockage des secrets natifs
 
-L’analyse de `libwyze_olive-lib.so` a permis d’identifier deux fonctions d’initialisation distinctes : `initKey` et `initKC`.
+L'analyse de `libwyze_olive-lib.so` a permis d'identifier deux fonctions d'initialisation distinctes : `initKey` et `initKC`.
+
+Ces fonctions traitent deux tables statiques différentes et alimentent deux structures natives distinctes. Il ne faut donc pas les confondre ni supposer que les données produites par `initKC` sont directement celles utilisées par `getSignatureByString`.
 
 #### Fonction `initKey`
 
 - Adresse : `0x158c0`.
-- Table de données : `.rodata`, à l’adresse `0x2b68`.
-- Taille d’un enregistrement : `0x190` octets.
-- Nombre d’enregistrements : 508 (`0xc670 / 0x190`).
+- Table de données : `.rodata`, à l'adresse `0x2b68`.
+- Taille d'un enregistrement : `0x190` octets.
+- Nombre d'enregistrements : 508 (`0xc670 / 0x190`).
 
 Le désassemblage montre que la fonction parcourt cette table et reconstruit des chaînes à partir de métadonnées et de données encodées.
 
@@ -4229,38 +4231,241 @@ Pour chaque entrée, le traitement comprend notamment :
 1. La reconstruction des chaînes par opérations XOR.
 2. Un décodage Base64, via `WYZE_base64_decode`.
 3. Un déchiffrement XXTEA, via `WYZE_xxtea_decrypt`.
-4. L’insertion du résultat dans une structure de type map native.
+4. L'insertion du résultat dans une structure de type map native.
 
-La map utilisée par `getSignatureByString` est référencée par le pointeur global situé à l’offset `0xd48`.
+La map utilisée par `getSignatureByString` est référencée par le pointeur global situé à l'offset `0xd48`.
 
 Dans `getSignatureByString`, la clé de recherche est `MD5(appId)`. La valeur associée est ensuite utilisée comme secret pour construire la clé du calcul de signature.
 
-Cela établit le lien entre la table traitée par `initKey` et le mécanisme de signature, sans révéler ici les valeurs secrètes elles-mêmes.
+Cela établit le lien entre la table traitée par `initKey` et le mécanisme de signature, sans révéler les valeurs secrètes elles-mêmes.
+
+Le mécanisme précis déclenchant `initKey` reste à établir.
 
 #### Fonction `initKC`
 
 - Adresse : `0x16ec8`.
-- Table de données : `.rodata`, à l’adresse `0xf1d8`.
-- Taille d’un enregistrement : `0x258` octets.
-- Nombre d’enregistrements observés : 2.
+- Table de données : `.rodata`, à l'adresse `0xf1d8`.
+- Taille d'un enregistrement : `0x258` octets.
+- Nombre d'enregistrements : 2.
+- Taille totale de la table : `0x4b0` octets.
 
-Cette fonction applique également un traitement de reconstruction, de décodage Base64 et de déchiffrement XXTEA.
+`initKC` alimente une structure distincte de celle utilisée par `initKey`. Les pointeurs globaux observés (`0xd50` et `0xd58`) sont différents de celui de la map consultée par `getSignatureByString` (`0xd48`).
 
-Elle alimente toutefois une structure distincte de celle utilisée par `initKey`. Les pointeurs globaux observés (`0xd50` et `0xd58`) sont différents de celui de la map consultée par `getSignatureByString` (`0xd48`).
+Il ne faut donc pas confondre les deux tables ni attribuer automatiquement à `initKC` un rôle dans la génération de Signature2.
 
-Il ne faut donc pas confondre les deux tables ni supposer que `initKC` fournit directement le secret utilisé par `getSignatureByString`.
+##### Reconstruction des deux enregistrements
+
+Le désassemblage de `initKC` confirme la lecture de six mots de 32 bits au début de chaque enregistrement :
+
+| Variable | Offset relatif |
+|---|---:|
+| `w24` | `+0x00` |
+| `w19` | `+0x04` |
+| `w25` | `+0x08` |
+| `w20` | `+0x0c` |
+| `w23` | `+0x10` |
+| `w9` | `+0x14` |
+
+Les paramètres sont calculés ainsi :
+
+```text
+L = w24 XOR w9
+
+S = w24 + w19 + w25 + w20
+
+R = S - SDIV(S, w23) * w23
+```
+
+`SDIV` désigne ici la division entière signée observée dans le code AArch64. Le reste est donc calculé par soustraction du produit quotient-diviseur, et non par un modulo positif appliqué sans distinction.
+
+Les paramètres suivants sont ensuite calculés :
+
+```text
+w10 = max(L + 37, 6)
+
+x11 = w10 - 5
+
+x12 = x11 AND 0xfffffffe
+```
+
+Pour les deux enregistrements présents dans la table, les valeurs sont :
+
+| Paramètre | Enregistrement 1 | Enregistrement 2 |
+|---|---:|---:|
+| Offset de table | `0xf1d8` | `0xf430` |
+| `w24` | `0x83` | `0x3a` |
+| `w19` | `0x5c` | `0x2b` |
+| `w25` | `0x30` | `0x82` |
+| `w20` | `0x41` | `0x2b` |
+| `w23` | `0x74` | `0x01` |
+| `w9` | `0xcb` | `0x72` |
+| `L` | 72 | 72 |
+| `S` | 336 | 274 |
+| `R` | 104 | 0 |
+| `w10` | 109 | 109 |
+| `x11` | 104 | 104 |
+| `x12` | 104 | 104 |
+
+Les deux enregistrements présentent donc les mêmes valeurs `L`, `w10`, `x11` et `x12`, mais des valeurs `S` et `R` différentes.
+
+##### Boucle de reconstruction
+
+La lecture des données commence à l'offset `+0x18` de chaque enregistrement.
+
+L'indice `j` est initialisé à 7 et augmenté de 2 à chaque itération. Deux mots de 32 bits sont lus à chaque passage.
+
+Les transformations observées sont :
+
+```text
+A = word1 XOR (R + j - 6)
+
+B = word2 XOR (R + j - 5)
+```
+
+La distribution est effectuée avec deux conditions distinctes :
+
+```text
+if j - 1 < 0x26:
+    key[j - 7] = A
+else:
+    encoded[j - 39] = A
+
+if j < 0x26:
+    key[j - 6] = B
+else:
+    encoded[j - 38] = B
+```
+
+Le contrôle de boucle natif s'arrête lorsque, après incrément de `j`, la différence `j - x12` vaut 7.
+
+Pour les deux enregistrements étudiés :
+
+- `x11 = x12 = 104` ;
+- la boucle principale effectue 52 itérations ;
+- les indices `j` utilisés vont de 7 à 109, par pas de 2 ;
+- 104 octets sont écrits au total ;
+- 32 octets alimentent `key` ;
+- 72 octets alimentent `encoded`.
+
+La branche complémentaire présente dans le désassemblage, exécutée lorsque `x11 != x12`, n'est pas empruntée par ces deux enregistrements. Elle ne doit donc pas être présentée comme ayant été validée par les résultats obtenus ici.
+
+##### Vérification Base64 et XXTEA
+
+Les buffers reconstruits ont été traités hors ligne à l'aide d'un script Python indépendant, sans exécution de la bibliothèque native et sans appel réseau.
+
+La fonction native `WYZE_base64_decode`, située à `0x18954`, utilise une table de correspondance Base64 standard. Elle vérifie notamment que la longueur de la chaîne est un multiple de quatre et gère le remplissage `=`.
+
+Les deux chaînes reconstruites ont une longueur de 72 caractères et sont acceptées par le décodeur Base64. Chacune produit un ciphertext de 52 octets.
+
+La fonction native `WYZE_xxtea_decrypt` est située à `0x18da8`. Son désassemblage complet a permis de reconstituer les opérations de déchiffrement.
+
+La clé est copiée sur 16 octets pour le traitement XXTEA. Pour les clés reconstruites de 32 caractères, les 16 premiers octets ASCII sont donc utilisés ; il ne s'agit pas d'une conversion de ces caractères hexadécimaux en 8 octets binaires.
+
+Pour un ciphertext de 52 octets :
+
+```text
+n = ceil(52 / 4) = 13 mots
+
+rounds = 6 + floor(52 / n)
+
+rounds = 6 + floor(52 / 13)
+
+rounds = 10
+```
+
+La fonction applique la boucle de déchiffrement en ordre décroissant, conserve et actualise le registre intermédiaire `y` entre les itérations, puis traite le mot `v[0]`. Les opérations arithmétiques sur les mots sont effectuées sur 32 bits.
+
+La fonction vérifie ensuite la longueur utile annoncée par le dernier mot déchiffré. Pour un buffer de 52 octets, l'intervalle accepté est :
+
+```text
+45 <= output_length <= 48
+```
+
+Résultats de la vérification hors ligne :
+
+| Contrôle | Enregistrement 1 | Enregistrement 2 |
+|---|---:|---:|
+| Longueur de `key` | 32 octets | 32 octets |
+| Longueur de `encoded` | 72 caractères | 72 caractères |
+| Décodage Base64 | valide | valide |
+| Longueur du ciphertext | 52 octets | 52 octets |
+| Nombre de mots XXTEA | 13 | 13 |
+| Nombre de tours | 10 | 10 |
+| Longueur déchiffrée | 48 octets | 48 octets |
+| Octets imprimables | 48/48 | 48/48 |
+
+Les sorties déchiffrées respectent donc les contrôles de longueur de la fonction native et sont entièrement constituées d'octets imprimables.
+
+Les empreintes SHA-256 permettent de conserver une référence de vérification sans publier les données secrètes :
+
+| Empreinte SHA-256 | Enregistrement 1 | Enregistrement 2 |
+|---|---|---|
+| `key` | `c1981419695143c56c8f0f8ec139c0d7b35e2b3a524324bd7e82083339d279d7` | `0876ee243a7b3dfbf54d1c63d78a3bbe9ed256a8c0a892c3ea1685f8468e2eaa` |
+| `encoded` | `d800ac753d744b18958251fe3cd3b435d31ef4163cd22e269f93bc71158f9647` | `219068fe8023d29614b5dd8a6eb27527f90c51754f5125960c3738116a22f374` |
+| Ciphertext Base64 décodé | `0e8223d46f5300f60f8e810e3e213904dac0f6c9e7b46f91a66fbb8354755c24` | `cad7a128d2a47a214c35e4db4eaafd94a99c1ec539c88e339a3394eff3afbb1d` |
+| Sortie XXTEA | `9d76a851ee9f2b0195559cba0f6d742c5a1698ee982c8f9c94cb15e003b21d8d` | `191a540e79199031b3d7c3766b855f6a54b6e42639f2f98daa880f7e047a1719` |
+
+Les valeurs des clés, les chaînes Base64, les ciphertexts et les sorties déchiffrées ne sont pas publiés.
+
+##### Déclenchement de `initKC` et utilisation de la map
+
+L'analyse des références et du désassemblage a permis de préciser le chemin d'initialisation.
+
+Le constructeur ELF situé à `0x17860` initialise les structures et les éléments nécessaires à leur gestion, mais ne réalise pas le déchiffrement de la table `initKC`.
+
+`JNI_OnLoad` ne déclenche pas non plus directement cette reconstruction.
+
+La fonction `getDataByString()` vérifie si la map `kc_map` est initialisée. Si elle ne l'est pas, elle appelle `initKC()` avant de poursuivre.
+
+Le déclenchement de `initKC` est donc paresseux : il intervient lors du premier passage dans `getDataByString()` nécessitant cette map, et non simplement au chargement de la bibliothèque.
+
+Après initialisation, `getDataByString()` :
+
+1. calcule le MD5 de la chaîne reçue ;
+2. récupère sa représentation hexadécimale minuscule de 32 caractères ;
+3. utilise cette valeur pour rechercher une entrée dans `kc_map` ;
+4. récupère la valeur associée ;
+5. applique un décodage Base64 à cette valeur ;
+6. applique un second déchiffrement XXTEA, avec la chaîne MD5 comme clé ;
+7. retourne le résultat à Java.
+
+Il existe donc deux niveaux distincts :
+
+```text
+Table initKC
+    -> reconstruction de key et encoded
+    -> Base64
+    -> XXTEA
+    -> insertion dans kc_map
+
+getDataByString(input)
+    -> MD5(input)
+    -> recherche dans kc_map
+    -> Base64
+    -> XXTEA
+    -> résultat retourné à Java
+```
+
+La validation hors ligne des deux enregistrements confirme le premier niveau de reconstruction et de déchiffrement. Elle ne constitue pas, à elle seule, une validation fonctionnelle de tous les cas d'utilisation de `getDataByString()`.
 
 #### État de l'initialisation
 
-Une recherche de références directes aux fonctions depuis le désassemblage a été effectuée avec :
+Les deux fonctions et leurs tables sont maintenant caractérisées séparément.
 
-`xcrun llvm-objdump --arch=arm64 --disassemble libwyze_olive-lib.so | grep -B 3 -A 3 -E 'bl[[:space:]]+0x(158c0|16ec8)'`
+| Élément | `initKey` | `initKC` |
+|---|---|---|
+| Fonction | `0x158c0` | `0x16ec8` |
+| Table | `0x2b68` | `0xf1d8` |
+| Nombre d'enregistrements | 508 | 2 |
+| Taille d'un enregistrement | `0x190` | `0x258` |
+| Map associée | `0xd48` | `0xd50` / `0xd58` |
+| Déclenchement établi | Non | Appel paresseux par `getDataByString()` si `kc_map` n'est pas initialisée |
 
-Cette recherche n'a retourné aucune occurrence.
+**Conclusion :** la reconstruction des deux enregistrements de `initKC`, leur décodage Base64 et leur déchiffrement XXTEA sont validés hors ligne. Le déclenchement paresseux de `initKC` depuis `getDataByString()` est également établi statiquement.
 
-Ce résultat ne démontre pas que les fonctions ne sont jamais exécutées : leur invocation peut passer par un constructeur, une initialisation indirecte ou un autre mécanisme.
+En revanche, le déclenchement de `initKey` reste à déterminer. Aucun lien fonctionnel entre la map de `initKC` et la génération de Signature2 ne doit être affirmé sans preuve supplémentaire.
 
-**Conclusion :** les deux fonctions et leurs tables sont identifiées, et le rôle de la map de `initKey` dans le calcul de signature est établi. En revanche, le chemin exact qui déclenche leur initialisation et l'ordre d'exécution restent à déterminer.
+Ces résultats ne démontrent ni l'acceptation d'une requête par le serveur Wyze, ni l'obtention d'une URL Replay v4, ni la récupération d'une vidéo.
 
 ### 22.18 WyzeEventNet.z(Response) : traitement de la réponse
 
@@ -4461,17 +4666,23 @@ Ils ne démontrent pas :
 | Le bloc interne utilise `ipad = 0x36` | Établi |
 | Le bloc externe utilise `opad = 0x6a` (variante non standard) | Établi |
 | Le bloc externe utilise la constante standard `0x5c` | Non : le désassemblage montre `0x6a` |
-| `initKey()` traite une table statique de 508 enregistrements (pas `0x190`) | Établi |
-| `initKC()` traite une table distincte de deux enregistrements (pas `0x258`) | Établi |
+| `initKey()` traite une table statique de 508 enregistrements de `0x190` octets | Établi |
+| `initKC()` traite une table distincte de deux enregistrements de `0x258` octets | Établi |
 | Les maps natives de `initKey()` et `initKC()` sont distinctes | Établi statiquement |
-| Les appels directs à `initKey()` et `initKC()` ont été trouvés dans le désassemblage filtré | Non : recherche directe sans résultat ; mécanisme d'initialisation encore à établir |
-| La reconstruction utilise les opérations XOR décrites | Établi |
-| La reconstruction utilise Base64 puis XXTEA | Établi |
-| Le déchiffrement vérifie la longueur de sortie | Établi |
-| L'entrée applicative correspondante a été localisée dans la table | Établi |
-| Une vérification indépendante hors ligne a confirmé la longueur de sortie | Établi |
-| Les valeurs secrètes sont publiées dans ce journal | Non : volontairement exclues |
-| `WyzeEventNet.u()` construit une requête GET vers Replay v4 | Établi statiquement |
+| La reconstruction des deux enregistrements de `initKC()` donne `L = 72` | Vérifié |
+| La boucle principale de `initKC()` effectue 52 itérations pour chacun de ces deux enregistrements | Vérifié |
+| Les deux buffers `encoded` reconstruits sont des chaînes Base64 valides de 72 caractères | Vérifié hors ligne |
+| Le décodage Base64 de ces deux chaînes produit 52 octets par enregistrement | Vérifié hors ligne |
+| Le déchiffrement XXTEA des deux ciphertexts produit 48 octets par enregistrement | Vérifié hors ligne |
+| Les deux sorties XXTEA respectent le contrôle de longueur natif | Vérifié hors ligne |
+| Les 48 octets de chaque sortie XXTEA sont imprimables | Vérifié hors ligne |
+| Le déchiffrement de la table `initKC` est déclenché par `getDataByString()` lorsque `kc_map` n'est pas initialisée | Établi statiquement |
+| Le constructeur ELF réalise le déchiffrement de la table `initKC` | Non : il initialise les structures, mais pas la table |
+| `JNI_OnLoad` déclenche directement `initKC()` | Non établi |
+| Le déclenchement de `initKey()` est identifié | Non établi |
+| `getDataByString()` effectue une seconde couche Base64 puis XXTEA sur la valeur récupérée dans `kc_map` | Établi statiquement |
+| La sortie de `getDataByString()` est une URL Replay v4 exploitable | Non démontré |
+| Les valeurs secrètes sont publiées dans ce journal | Non : volontairement exclues || `WyzeEventNet.u()` construit une requête GET vers Replay v4 | Établi statiquement |
 | `WyzeEventNet.u()` ajoute les six paramètres documentés | Établi statiquement |
 | `WyzeEventNet.u()` exécute le Builder et transmet la réponse à `z(Response)` | Établi statiquement |
 | Le chemin HTTP 200 de `z(Response)` démontre une URL vidéo exploitable | Non démontré |
@@ -4516,7 +4727,13 @@ La table utilisée par `initKey` comporte 508 enregistrements espacés de `0x190
 
 Une seconde fonction, `initKC()`, utilise une table distincte de deux enregistrements espacés de `0x258` octets et une map native distincte.
 
-La recherche des appels directs à `initKey` et `initKC` dans le désassemblage filtré n'a pas donné de résultat. Le mécanisme et l'ordre de leur initialisation ne sont donc pas encore établis.
+La reconstruction des deux enregistrements a été vérifiée hors ligne : chacun produit une chaîne Base64 valide de 72 caractères, un ciphertext de 52 octets, puis une sortie XXTEA de 48 octets, entièrement imprimable. Les deux sorties respectent le contrôle de longueur de la fonction native. Les empreintes de vérification sont consignées au §22.17, sans publication des valeurs secrètes.
+
+Le chemin d'initialisation de `initKC()` est désormais identifié : `getDataByString()` appelle cette fonction lorsque la map `kc_map` n'est pas encore initialisée. Le constructeur ELF initialise les structures nécessaires, mais ne déchiffre pas la table. `JNI_OnLoad` ne déclenche pas directement `initKC()`.
+
+`getDataByString()` effectue ensuite une seconde couche de décodage Base64 et de déchiffrement XXTEA sur la valeur récupérée dans la map.
+
+Le déclenchement de `initKey()` reste en revanche à établir. Il ne faut pas déduire de la découverte du chemin de `initKC()` que les deux fonctions partagent le même mécanisme d'initialisation.
 
 Le raccord avec `WyzeEventNet.u()` établit la construction d'une requête GET vers `/app/v4/replay_url`, avec les six paramètres documentés et l'en-tête `Authorization`. La réponse est ensuite traitée par `WyzeEventNet.z(Response)`, dont les branches HTTP 200 et non-200 ne doivent pas être confondues.
 
@@ -4524,7 +4741,7 @@ Cette reconstitution ne démontre pas l'acceptation de la signature par le serve
 
 Elle ne démontre pas non plus que le chemin Ktor utilise le même mécanisme natif, ni que la ressource KVS v3 de `GW_BE1` est acceptée par le service Replay.
 
-**Statut au 3 décembre 2026 :** chaîne Java/native de Signature2 reconstituée statiquement ; variante Wyze HMAC-MD5 identifiée avec `opad = 0x6a` ; table `initKey` de 508 entrées et table distincte `initKC` de deux entrées caractérisées ; déclenchement des fonctions d'initialisation encore à établir ; aucune validation serveur ; aucun appel réseau ; aucune récupération vidéo ; aucun changement de production.
+**Statut au 3 décembre 2026 :** chaîne Java/native de Signature2 reconstituée statiquement ; variante Wyze HMAC-MD5 identifiée avec `opad = 0x6a` ; table `initKey` de 508 entrées et table distincte `initKC` de deux entrées caractérisées ; déclenchement paresseux de initKC() depuis getDataByString() établi statiquement et reconstruction de ses deux entrées validée hors ligne ; déclenchement de initKey() encore à établir ; aucune validation serveur ; aucun appel réseau ; aucune récupération vidéo ; aucun changement de production.
 
 La prochaine vérification statique doit déterminer comment les tables natives sont initialisées, puis reprendre le raccord entre le parcours de récupération d'URL et le préchargement Media3.
 
@@ -4927,8 +5144,8 @@ Rapport central :
 
 État de la version source consultée avant les présentes modifications :
 - Branche : `main`.
-- SHA du fichier : `a3dfa34767c6c1943148c2b7b4f64a687e810c3e`.
-- Taille : 4 631 lignes.
+- SHA du fichier : `a3dfa34767c6c1943148c2b7b4f64a687e810c3e`. (version précédente !)
+- Taille : 4 631 lignes. (taille précédente !)
 - Dernière section technique de cette version : §22.22.
 - Dernière section de reprise de cette version : §23.
 
@@ -4976,9 +5193,12 @@ Les éléments suivants sont établis par l'analyse de l'APK Wyze 3.26.0.1046 et
 - Le secret applicatif est recherché dans une map native à partir de `MD5(appId)`, puis concaténé après `access_token`.
 - Le second MD5 fournit une chaîne hexadécimale minuscule de 32 caractères utilisée comme clé HMAC.
 - La fonction native `hmac<MD5>` utilise `ipad = 0x36` et `opad = 0x6a` : il s'agit d'une variante Wyze non standard, et non du HMAC-MD5 standard.
-- `initKey` traite une table de 508 enregistrements ; `initKC()` traite une table distincte de deux enregistrements et une autre map.
-- La recherche d'appels directs à ces deux fonctions n'a pas permis d'établir leur déclenchement ni leur ordre d'initialisation.
-- Les secrets, valeurs déchiffrées et matériaux permettant de reproduire la clé ne doivent pas être recopiés dans ce document public.
+- `initKey` traite une table de 508 enregistrements. Son mécanisme de déclenchement et le moment où la map qu'elle initialise devient disponible restent à déterminer.
+- `initKC()` traite une table distincte de deux enregistrements et initialise une autre map, utilisée par `getDataByString()`.
+- Le déclenchement de `initKC()` est désormais établi : `getDataByString()` appelle cette fonction lorsque la map `kc_map` n'est pas encore initialisée. Il s'agit d'une initialisation différée, à la première utilisation de ce chemin.
+- Ni `JNI_OnLoad` ni le constructeur ELF ne déclenchent directement cette reconstruction de la table `initKC`.
+- Les deux mécanismes d'initialisation sont donc distincts. Aucun élément établi ne permet, à ce stade, d'affirmer que `initKC()` intervient dans le calcul de Signature2.
+- Les secrets, valeurs déchiffrées et matériaux permettant de reproduire les clés ne doivent pas être recopiés dans ce document public.
 
 Les détails, offsets et limites de preuve figurent en §§22.14 à 22.17.
 
@@ -5012,6 +5232,7 @@ Les points suivants restent ouverts et ne doivent pas être présentés comme ac
 10. La production d'un fichier MP4 autonome par le parcours Media3.
 11. La reconstruction complète et la validation d'un MP4 à partir d'une vidéo Wyze réelle.
 12. La possibilité d'effectuer l'ensemble du processus de manière autonome depuis SERVOR.
+13. La signification fonctionnelle exacte des deux valeurs finales produites par la première couche de `initKC()`, au-delà de leur insertion dans la map et de leur utilisation ultérieure par `getDataByString()`.
 
 **Une analyse statique, même complète, ne démontre ni l'acceptation d'une requête par le serveur, ni l'obtention d'une vidéo réelle.**
 
@@ -5019,21 +5240,29 @@ Les conclusions établies et leurs limites sont détaillées en §§22 et 23.
 
 ### 24.7. Prochaine étape technique recommandée
 
-La prochaine étape immédiate reste une analyse statique, sans exécution de la bibliothèque et sans appel réseau.
+L'analyse de la bibliothèque native `libwyze_olive-lib.so` a permis de résoudre une partie importante de la question de l'initialisation des tables.
 
-**Priorité 1 — comprendre l'initialisation des tables Signature2**
+**Priorité 1 — déterminer le déclenchement de `initKey`**
 
-1. Examiner `JNI_OnLoad` et les éventuels constructeurs natifs de la bibliothèque.
-2. Rechercher les références indirectes ou les pointeurs de fonction associés à `initKey` et `initKC()`.
-3. Déterminer si les deux fonctions sont déclenchées au chargement de la bibliothèque ou lors d'un premier appel.
-4. Confirmer l'ordre d'initialisation et la disponibilité de la map consultée par `getSignatureByString`.
-5. Conserver séparément les deux tables et leurs maps ; ne pas déduire que `initKC()` participe à Signature2 sans preuve.
+Le mécanisme de `initKC()` est désormais établi :
 
-La recherche des instructions d'appel directes `bl 0x158c0` et `bl 0x16ec8` n'a renvoyé aucun résultat dans le désassemblage filtré. Il faut donc examiner `JNI_OnLoad`, les constructeurs et les mécanismes d'initialisation indirects plutôt que répéter la même recherche.
+- `getDataByString()` vérifie si `kc_map` est initialisée.
+- Si elle ne l'est pas, la fonction appelle `initKC()` avant de poursuivre.
+- `initKC()` reconstruit les entrées de sa table distincte et initialise la map utilisée ensuite par `getDataByString()`.
+- Ni `JNI_OnLoad` ni le constructeur ELF ne déclenchent directement cette reconstruction.
+
+Il ne faut donc plus rechercher le déclencheur de `initKC()` comme si cette question était ouverte.
+
+La question native encore non résolue concerne `initKey` :
+
+1. Identifier le mécanisme qui déclenche `initKey`.
+2. Examiner les références indirectes, pointeurs de fonction et éventuels mécanismes d'initialisation différée.
+3. Déterminer à quel moment la map utilisée par `getSignatureByString()` devient disponible.
+4. Vérifier si cette initialisation est déclenchée au chargement de la bibliothèque ou lors du premier appel à une fonction de signature.
+
+Ne pas confondre les deux mécanismes : `initKey` et `initKC()` alimentent des structures distinctes. Le rôle de `initKC()` dans le calcul de Signature2 n'est pas démontré.
 
 **Priorité 2 — reprendre le raccord avec Media3**
-
-Après clarification de l'initialisation native :
 
 1. Examiner le corps complet de `KvsViewModel.getPlayableMediaOrNull(eventId,mac)` et de sa coroutine `$2`.
 2. Examiner `EventPagingSourceKt.getVideoUrl(EventData)` et identifier précisément la provenance de l'URI.
@@ -5044,8 +5273,9 @@ Après clarification de l'initialisation native :
 
 Ne pas relancer une comparaison générale entre Ktor et `WyzeEventNet.u()` sans nouvelle question précise : les deux chemins et leurs limites sont déjà documentés en §22.
 
-Ne pas lancer de requête réseau pour résoudre une incertitude statique tant que l'utilisateur n'a pas donné son accord explicite.
+**Limites opérationnelles**
 
+La suite immédiate reste une analyse statique. Ne pas exécuter la bibliothèque native, lancer de requête réseau Wyze ou modifier le NAS sans accord explicite de l'utilisateur.
 ### 24.8. Objectif opérationnel à terme
 
 Une fois l'analyse statique suffisamment consolidée et après autorisation explicite de l'utilisateur, le parcours de validation pourra être envisagé par étapes :
