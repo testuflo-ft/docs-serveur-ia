@@ -4222,7 +4222,7 @@ Ces fonctions traitent deux tables statiques différentes et alimentent deux str
 - Adresse : `0x158c0`.
 - Table de données : `.rodata`, à l'adresse `0x2b68`.
 - Taille d'un enregistrement : `0x190` octets.
-- Nombre d'enregistrements : 508 (`0xc670 / 0x190`).
+- Nombre d'enregistrements : 508.
 
 Le désassemblage montre que la fonction parcourt cette table et reconstruit des chaînes à partir de métadonnées et de données encodées.
 
@@ -4682,7 +4682,8 @@ Ils ne démontrent pas :
 | Le déclenchement de `initKey()` est identifié | Non établi |
 | `getDataByString()` effectue une seconde couche Base64 puis XXTEA sur la valeur récupérée dans `kc_map` | Établi statiquement |
 | La sortie de `getDataByString()` est une URL Replay v4 exploitable | Non démontré |
-| Les valeurs secrètes sont publiées dans ce journal | Non : volontairement exclues || `WyzeEventNet.u()` construit une requête GET vers Replay v4 | Établi statiquement |
+| Les valeurs secrètes sont publiées dans ce journal | Non : volontairement exclues |
+| `WyzeEventNet.u()` construit une requête GET vers Replay v4 | Établi statiquement |
 | `WyzeEventNet.u()` ajoute les six paramètres documentés | Établi statiquement |
 | `WyzeEventNet.u()` exécute le Builder et transmet la réponse à `z(Response)` | Établi statiquement |
 | Le chemin HTTP 200 de `z(Response)` démontre une URL vidéo exploitable | Non démontré |
@@ -4743,7 +4744,7 @@ Elle ne démontre pas non plus que le chemin Ktor utilise le même mécanisme na
 
 **Statut au 3 décembre 2026 :** chaîne Java/native de Signature2 reconstituée statiquement ; variante Wyze HMAC-MD5 identifiée avec `opad = 0x6a` ; table `initKey` de 508 entrées et table distincte `initKC` de deux entrées caractérisées ; déclenchement paresseux de initKC() depuis getDataByString() établi statiquement et reconstruction de ses deux entrées validée hors ligne ; déclenchement de initKey() encore à établir ; aucune validation serveur ; aucun appel réseau ; aucune récupération vidéo ; aucun changement de production.
 
-La prochaine vérification statique doit déterminer comment les tables natives sont initialisées, puis reprendre le raccord entre le parcours de récupération d'URL et le préchargement Media3.
+La prochaine vérification statique doit déterminer le mécanisme de déclenchement de `initKey()`, puis reprendre le raccord entre le parcours de récupération d'URL et le préchargement Media3.
 
 Les secrets, clés natives, données déchiffrées et matériaux de dérivation restent exclus du journal public.
 
@@ -5144,8 +5145,8 @@ Rapport central :
 
 État de la version source consultée avant les présentes modifications :
 - Branche : `main`.
-- SHA du fichier : `a3dfa34767c6c1943148c2b7b4f64a687e810c3e`. (version précédente !)
-- Taille : 4 631 lignes. (taille précédente !)
+- SHA du fichier : `e20b915955576bb457acd0d1c1ed9742358b2917`. (version précédente étant donné que je vais sauver ce fichier et que le SHA va changer !)
+- Taille : 5 336 lignes.
 - Dernière section technique de cette version : §22.22.
 - Dernière section de reprise de cette version : §23.
 
