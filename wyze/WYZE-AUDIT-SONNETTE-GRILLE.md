@@ -5241,57 +5241,55 @@ Les conclusions établies et leurs limites sont détaillées en §§22 et 23.
 
 ### 24.7. Prochaine étape technique recommandée
 
-L'analyse de la bibliothèque native `libwyze_olive-lib.so` a permis de résoudre une partie importante de la question de l'initialisation des tables.
+L'analyse de la bibliothèque native `libwyze_olive-lib.so` et du lecteur Replay a permis de résoudre plusieurs questions, mais trois axes restent ouverts.
 
-**Priorité 1 — déterminer le déclenchement de `initKey`**
+**Priorité 1 — terminer l'analyse de l'initialisation native**
 
-Le mécanisme de `initKC()` est désormais établi :
+La question de `initKC()` est résolue : `getDataByString()` déclenche son initialisation si nécessaire.
 
-- `getDataByString()` vérifie si `kc_map` est initialisée.
-- Si elle ne l'est pas, la fonction appelle `initKC()` avant de poursuivre.
-- `initKC()` reconstruit les entrées de sa table distincte et initialise la map utilisée ensuite par `getDataByString()`.
-- Ni `JNI_OnLoad` ni le constructeur ELF ne déclenchent directement cette reconstruction.
-
-Il ne faut donc plus rechercher le déclencheur de `initKC()` comme si cette question était ouverte.
-
-La question native encore non résolue concerne `initKey` :
+La question de `initKey` reste ouverte :
 
 1. Identifier le mécanisme qui déclenche `initKey`.
-2. Examiner les références indirectes, pointeurs de fonction et éventuels mécanismes d'initialisation différée.
+2. Examiner les références indirectes, pointeurs de fonction et mécanismes d'initialisation différée.
 3. Déterminer à quel moment la map utilisée par `getSignatureByString()` devient disponible.
-4. Vérifier si cette initialisation est déclenchée au chargement de la bibliothèque ou lors du premier appel à une fonction de signature.
 
-Ne pas confondre les deux mécanismes : `initKey` et `initKC()` alimentent des structures distinctes. Le rôle de `initKC()` dans le calcul de Signature2 n'est pas démontré.
+Ne pas confondre `initKey` et `initKC()` : ces fonctions alimentent des structures distinctes.
 
 **Priorité 2 — examiner le callback StoryViewer et les demandes concurrentes**
 
-L'analyse des trois effets Compose du StoryViewer est désormais consignée en §25.
+Les trois effets Compose sont désormais analysés en §25.
 
-Les clés des trois `LaunchedEffect` et leurs conditions sont identifiées. Le premier effet demande l'URL de l'événement courant sans condition d'activité ; le deuxième demande celle du courant lorsque la page est active ; le troisième demande celle de l'événement suivant lorsque la page est active.
+La prochaine étape consiste à :
 
-La prochaine étape consiste à examiner le callback `$onRequestVideoUrl` et son traitement par le ViewModel :
+1. Identifier précisément le callback transmis comme `$onRequestVideoUrl`.
+2. Remonter jusqu'à son implémentation dans le ViewModel.
+3. Vérifier si plusieurs demandes portant sur le même couple `event_id` / `device_id` sont dédupliquées.
+4. Identifier les éventuelles annulations ou substitutions de demandes.
+5. Déterminer si la demande anticipée pour l'événement suivant peut être conservée et réutilisée lorsque cet événement devient courant.
 
-1. Identifier précisément le callback transmis au composable.
-2. Remonter jusqu'à la méthode du ViewModel.
-3. Vérifier si plusieurs demandes concernant le même événement sont dédupliquées.
-4. Examiner les éventuelles annulations et remplacements de demandes.
-5. Déterminer si une demande pour l'événement suivant peut être conservée en cache et réutilisée lorsque cet événement devient courant.
+Ne pas assimiler une invocation du callback à une requête HTTP : cette relation doit être démontrée dans le code en aval.
 
-Ne pas assimiler une invocation du callback à une requête HTTP : cette relation doit être vérifiée dans le code en aval.
+**Priorité 3 — terminer le raccord avec Media3**
 
-**Priorité 3 — poursuivre le raccord avec Media3**
+1. Examiner le corps complet de `KvsViewModel.getPlayableMediaOrNull(eventId,mac)` et de sa coroutine `$2`.
+2. Examiner `EventPagingSourceKt.getVideoUrl(EventData)` et identifier précisément la provenance de l'URI.
+3. Remonter les appelants de `requestDownloadUrlV2` et le callback `SimpleCallback`.
+4. Déterminer si `WyzeEventVideoUrlData` alimente directement ou indirectement le parcours `EventData` / `getVideoUrl`.
+5. Comparer les conditions de sélection de média dans le parcours de lecture et dans le parcours de préchargement.
+6. Identifier si le format de média est déduit de l'URI ou imposé explicitement au téléchargeur.
 
-Reprendre les points encore ouverts en §23.8, notamment la provenance de l'URI consommée par `EventPagingSourceKt.getVideoUrl(EventData)` et son éventuel raccord avec le résultat de Replay v4.
+Ne pas relancer une comparaison générale entre Ktor et `WyzeEventNet.u()` sans nouvel élément : les deux chemins et leurs limites sont documentés en §25.
 
 **Priorité 4 — examiner statiquement le renouvellement de jeton Ktor**
 
-Identifier les conditions exactes du déclenchement de `handle2001OrAccessTokenError` et de `triggerRefreshToken`.
+Identifier les conditions exactes du traitement `handle2001OrAccessTokenError` et du déclenchement de `triggerRefreshToken`.
 
-Ne jamais exécuter le renouvellement de jeton pendant cette investigation. Ne pas déclencher de requête vers `/app/user/refresh_token`.
+Cette analyse doit rester strictement statique. Aucun renouvellement de jeton ne doit être déclenché pendant les essais courants.
 
 **Limites opérationnelles**
 
-La suite immédiate reste une analyse statique. Ne pas exécuter la bibliothèque native, lancer de requête réseau Wyze ou modifier le NAS sans accord explicite de l'utilisateur.
+Ne pas exécuter la bibliothèque native, lancer de requête réseau Wyze ou modifier le NAS sans accord explicite de l'utilisateur.
+
 ### 24.8. Objectif opérationnel à terme
 
 Une fois l'analyse statique suffisamment consolidée et après autorisation explicite de l'utilisateur, le parcours de validation pourra être envisagé par étapes :
@@ -5316,6 +5314,7 @@ Le premier objectif opérationnel est modeste mais décisif : **obtenir et valid
 1. Lire intégralement la présente fiche §24, puis la section technique récente §23.
 2. Récupérer la version actuelle du rapport GitHub et relever son SHA.
 3. Lire les dernières sections du rapport, en particulier §§21 à 23, ainsi que les éventuelles sections ajoutées après la présente fiche.
+3 bis. Lire également la §25, qui contient les conclusions les plus récentes sur Replay Ktor et les effets Compose du StoryViewer.
 4. Comparer les conclusions récentes avec celles de cette fiche. En cas de contradiction, privilégier les preuves les plus récentes et les plus directement vérifiables.
 5. Vérifier la présence des fichiers locaux nécessaires avant de demander à l'utilisateur de les rechercher.
 6. Vérifier les empreintes des fichiers de preuve lorsqu'elles sont disponibles.
@@ -5326,22 +5325,32 @@ Le premier objectif opérationnel est modeste mais décisif : **obtenir et valid
 11. Consigner toute nouvelle conclusion dans le rapport avec sa preuve, son niveau de certitude et ses limites.
 12. Ne jamais prétendre qu'une opération réseau, un téléchargement ou une modification a été effectué si ce n'est pas le cas.
 
-### 24.10. Principe directeur — version actualisée au 9 décembre 2026
+### 24.10. Principe directeur
 
-La reconstitution statique a progressé sur deux axes.
+La reconstitution statique doit continuer à distinguer les différents parcours de l'application Wyze.
+
+Les acquis et les limites sont désormais les suivants :
+
+**Signature native :**
+- le mécanisme de Signature2 est reconstitué statiquement ;
+- `initKey` et `initKC()` alimentent des structures distinctes ;
+- le déclenchement de `initKey` reste à établir.
 
 **Replay v4 :**
 - le chemin Ktor standard est raccordé depuis `EventGroupViewModel.fetchVideoUrl$2` jusqu'à `getKvsReplayUrl$1` ;
-- le chemin Ktor standard et le chemin `WyzeEventNet.u()` utilisant Signature2 sont distingués ;
-- le chemin Ktor standard ne génère pas Signature2 lorsque l'en-tête `appid` est absent ;
-- le contrat de réponse Ktor est identifié.
+- le chemin Ktor standard est distingué de `WyzeEventNet.u()` ;
+- l'absence d'`appid` dans le chemin Ktor étudié conduit l'intercepteur à ignorer la génération de Signature2 ;
+- le contrat de réponse Ktor est identifié, mais aucune réponse positive réelle n'a été obtenue.
 
 **StoryViewer :**
-- les trois effets Compose de demande d'URL vidéo sont identifiés ;
-- leurs clés de relancement sont établies ;
-- les conditions d'activité sont établies pour les deux effets conditionnels ;
-- une possible double invocation du callback pour l'événement courant est identifiée ;
-- le comportement du ViewModel face à ces demandes multiples reste à examiner.
+- trois effets Compose distincts demandent une URL pour l'événement courant ou l'événement suivant ;
+- leurs clés et conditions de relancement sont identifiées ;
+- une possible double invocation du callback pour l'événement courant est établie au niveau du code ;
+- la déduplication éventuelle par le ViewModel reste à examiner.
+
+**Media3 :**
+- le parcours de préchargement a été identifié ;
+- son raccord complet avec le résultat de Replay v4 reste à démontrer.
 
 Il faut toujours distinguer :
 - la sélection applicative d'une ressource KVS ;
@@ -5352,7 +5361,9 @@ Il faut toujours distinguer :
 - le téléchargement des données vidéo ;
 - la reconstruction d'un MP4 autonome.
 
-**État au 9 décembre 2026 :** chemin Replay Ktor standard raccordé statiquement ; différence avec `WyzeEventNet.u()` établie ; absence de génération de Signature2 dans le chemin Ktor étudié lorsque `appid` est absent ; trois effets Compose StoryViewer analysés et clés identifiées ; éventuelle déduplication des demandes par le ViewModel non établie ; raccord complet entre Replay v4 et Media3 toujours ouvert ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucun renouvellement de jeton ; aucune modification de production.
+**État au 9 décembre 2026 :** Signature2 reconstituée statiquement, initialisation de `initKey` encore ouverte ; chemin Replay Ktor standard raccordé ; différence avec `WyzeEventNet.u()` établie ; trois effets Compose StoryViewer analysés ; déduplication des demandes par le ViewModel non établie ; raccord complet avec Media3 toujours ouvert ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucun renouvellement de jeton ; aucune modification de production.
+
+La prochaine étape prioritaire est d'examiner le callback StoryViewer et son traitement par le ViewModel, puis de poursuivre le raccord avec Media3. L'analyse de `initKey` reste un axe parallèle.
 
 ## 25. Complément d'analyse statique — chemin Replay Ktor et effets Compose du StoryViewer — 9 décembre 2026
 
