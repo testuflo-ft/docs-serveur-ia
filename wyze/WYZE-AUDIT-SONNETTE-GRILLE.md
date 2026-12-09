@@ -5243,19 +5243,7 @@ Les conclusions établies et leurs limites sont détaillées en §§22 et 23.
 
 L'analyse de la bibliothèque native `libwyze_olive-lib.so` et du lecteur Replay a permis de résoudre plusieurs questions, mais trois axes restent ouverts.
 
-**Priorité 1 — terminer l'analyse de l'initialisation native**
-
-La question de `initKC()` est résolue : `getDataByString()` déclenche son initialisation si nécessaire.
-
-La question de `initKey` reste ouverte :
-
-1. Identifier le mécanisme qui déclenche `initKey`.
-2. Examiner les références indirectes, pointeurs de fonction et mécanismes d'initialisation différée.
-3. Déterminer à quel moment la map utilisée par `getSignatureByString()` devient disponible.
-
-Ne pas confondre `initKey` et `initKC()` : ces fonctions alimentent des structures distinctes.
-
-**Priorité 2 — examiner le callback StoryViewer et les demandes concurrentes**
+**Priorité 1 — examiner le callback StoryViewer et les demandes concurrentes**
 
 Les trois effets Compose sont désormais analysés en §25.
 
@@ -5268,6 +5256,18 @@ La prochaine étape consiste à :
 5. Déterminer si la demande anticipée pour l'événement suivant peut être conservée et réutilisée lorsque cet événement devient courant.
 
 Ne pas assimiler une invocation du callback à une requête HTTP : cette relation doit être démontrée dans le code en aval.
+
+**Priorité 2 — terminer l'analyse de l'initialisation native**
+
+La question de `initKC()` est résolue : `getDataByString()` déclenche son initialisation si nécessaire.
+
+La question de `initKey` reste ouverte :
+
+1. Identifier le mécanisme qui déclenche `initKey`.
+2. Examiner les références indirectes, pointeurs de fonction et mécanismes d'initialisation différée.
+3. Déterminer à quel moment la map utilisée par `getSignatureByString()` devient disponible.
+
+Ne pas confondre `initKey` et `initKC()` : ces fonctions alimentent des structures distinctes.
 
 **Priorité 3 — terminer le raccord avec Media3**
 
@@ -5602,7 +5602,7 @@ Le code montre explicitement que les deux coroutines conditionnelles abandonnent
 
 Le callback `$onRequestVideoUrl` constitue le point de sortie du composable StoryViewer vers la logique applicative de récupération d'URL.
 
-La chaîne étudiée relie ce callback au ViewModel, puis au parcours de demande de vidéo et à Replay v4.
+Les analyses ont identifié le chemin général entre le StoryViewer, le ViewModel et le parcours Replay v4. Toutefois, l'implémentation exacte du callback transmis au composable et le traitement des invocations répétées doivent encore être confirmés.
 
 Cette analyse permet de distinguer :
 
