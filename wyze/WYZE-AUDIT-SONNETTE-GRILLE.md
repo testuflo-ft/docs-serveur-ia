@@ -5263,16 +5263,31 @@ La question native encore non résolue concerne `initKey` :
 
 Ne pas confondre les deux mécanismes : `initKey` et `initKC()` alimentent des structures distinctes. Le rôle de `initKC()` dans le calcul de Signature2 n'est pas démontré.
 
-**Priorité 2 — reprendre le raccord avec Media3**
+**Priorité 2 — examiner le callback StoryViewer et les demandes concurrentes**
 
-1. Examiner le corps complet de `KvsViewModel.getPlayableMediaOrNull(eventId,mac)` et de sa coroutine `$2`.
-2. Examiner `EventPagingSourceKt.getVideoUrl(EventData)` et identifier précisément la provenance de l'URI.
-3. Remonter les appelants de `requestDownloadUrlV2` et le callback `SimpleCallback`.
-4. Déterminer si `WyzeEventVideoUrlData` alimente directement ou indirectement le parcours `EventData` / `getVideoUrl`.
-5. Comparer les conditions de sélection de média dans le parcours de lecture et dans le parcours de préchargement.
-6. Identifier si le format de média est déduit de l'URI ou imposé explicitement au téléchargeur.
+L'analyse des trois effets Compose du StoryViewer est désormais consignée en §25.
 
-Ne pas relancer une comparaison générale entre Ktor et `WyzeEventNet.u()` sans nouvelle question précise : les deux chemins et leurs limites sont déjà documentés en §22.
+Les clés des trois `LaunchedEffect` et leurs conditions sont identifiées. Le premier effet demande l'URL de l'événement courant sans condition d'activité ; le deuxième demande celle du courant lorsque la page est active ; le troisième demande celle de l'événement suivant lorsque la page est active.
+
+La prochaine étape consiste à examiner le callback `$onRequestVideoUrl` et son traitement par le ViewModel :
+
+1. Identifier précisément le callback transmis au composable.
+2. Remonter jusqu'à la méthode du ViewModel.
+3. Vérifier si plusieurs demandes concernant le même événement sont dédupliquées.
+4. Examiner les éventuelles annulations et remplacements de demandes.
+5. Déterminer si une demande pour l'événement suivant peut être conservée en cache et réutilisée lorsque cet événement devient courant.
+
+Ne pas assimiler une invocation du callback à une requête HTTP : cette relation doit être vérifiée dans le code en aval.
+
+**Priorité 3 — poursuivre le raccord avec Media3**
+
+Reprendre les points encore ouverts en §23.8, notamment la provenance de l'URI consommée par `EventPagingSourceKt.getVideoUrl(EventData)` et son éventuel raccord avec le résultat de Replay v4.
+
+**Priorité 4 — examiner statiquement le renouvellement de jeton Ktor**
+
+Identifier les conditions exactes du déclenchement de `handle2001OrAccessTokenError` et de `triggerRefreshToken`.
+
+Ne jamais exécuter le renouvellement de jeton pendant cette investigation. Ne pas déclencher de requête vers `/app/user/refresh_token`.
 
 **Limites opérationnelles**
 
@@ -5311,28 +5326,33 @@ Le premier objectif opérationnel est modeste mais décisif : **obtenir et valid
 11. Consigner toute nouvelle conclusion dans le rapport avec sa preuve, son niveau de certitude et ses limites.
 12. Ne jamais prétendre qu'une opération réseau, un téléchargement ou une modification a été effectué si ce n'est pas le cas.
 
-### 24.10. Principe directeur
+### 24.10. Principe directeur — version actualisée au 9 décembre 2026
 
-La priorité immédiate est de comprendre le mécanisme d'initialisation des deux tables natives découvertes pendant la reconstitution de Signature2 :
+La reconstitution statique a progressé sur deux axes.
 
-- `initKey` : table de 508 enregistrements, map consultée par `getSignatureByString` ;
-- `initKC()` : table distincte de deux enregistrements, map native distincte.
+**Replay v4 :**
+- le chemin Ktor standard est raccordé depuis `EventGroupViewModel.fetchVideoUrl$2` jusqu'à `getKvsReplayUrl$1` ;
+- le chemin Ktor standard et le chemin `WyzeEventNet.u()` utilisant Signature2 sont distingués ;
+- le chemin Ktor standard ne génère pas Signature2 lorsque l'en-tête `appid` est absent ;
+- le contrat de réponse Ktor est identifié.
 
-La recherche des appels directs n'a pas identifié leur déclencheur. Il faut examiner `JNI_OnLoad`, les constructeurs et les éventuels mécanismes indirects, sans exécuter la bibliothèque.
+**StoryViewer :**
+- les trois effets Compose de demande d'URL vidéo sont identifiés ;
+- leurs clés de relancement sont établies ;
+- les conditions d'activité sont établies pour les deux effets conditionnels ;
+- une possible double invocation du callback pour l'événement courant est identifiée ;
+- le comportement du ViewModel face à ces demandes multiples reste à examiner.
 
-La reconstitution de Signature2 est avancée, mais ne vaut pas validation serveur. Le HMAC observé est une variante Wyze utilisant `ipad = 0x36` et `opad = 0x6a`, pas le HMAC-MD5 standard.
+Il faut toujours distinguer :
+- la sélection applicative d'une ressource KVS ;
+- la construction d'une requête Replay v4 ;
+- la génération éventuelle de Signature2 ;
+- l'acceptation de la requête par le serveur ;
+- l'obtention d'une URL réelle ;
+- le téléchargement des données vidéo ;
+- la reconstruction d'un MP4 autonome.
 
-Le parcours `requestDownloadUrlV2` atteint statiquement `WyzeEventNet.u()` lorsque le filtre applicatif `h(event)` est positif. Le préchargement Media3 obtient séparément une URI via `KvsViewModel` et `EventPagingSourceKt.getVideoUrl(EventData)`. Le raccord entre ces deux parcours n'est pas démontré.
-
-Il faut poursuivre l'analyse sans confondre :
-- initialisation des tables natives ;
-- compatibilité du filtre applicatif ;
-- acceptation par le serveur Wyze ;
-- obtention d'une URL réelle ;
-- téléchargement de données vidéo ;
-- reconstruction d'un MP4 autonome.
-
-**État au 3 décembre 2026 :** Signature2 reconstituée statiquement jusqu'à la variante HMAC native ; tables `initKey` et `initKC()` identifiées et distinguées, mais leur déclenchement reste à établir ; parcours `requestDownloadUrlV2` relié statiquement à `WyzeEventNet.u()` ; ressource KVS v3 acceptée par le filtre applicatif étudié ; préchargement Media3 identifié ; raccord entre les deux parcours non établi ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucune modification de production.
+**État au 9 décembre 2026 :** chemin Replay Ktor standard raccordé statiquement ; différence avec `WyzeEventNet.u()` établie ; absence de génération de Signature2 dans le chemin Ktor étudié lorsque `appid` est absent ; trois effets Compose StoryViewer analysés et clés identifiées ; éventuelle déduplication des demandes par le ViewModel non établie ; raccord complet entre Replay v4 et Media3 toujours ouvert ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucun renouvellement de jeton ; aucune modification de production.
 
 ## 25. Complément d'analyse statique — chemin Replay Ktor et effets Compose du StoryViewer — 9 décembre 2026
 
