@@ -5616,7 +5616,65 @@ Elle ne démontre pas que le callback a été exécuté pour l'événement GW_BE
 
 Elle ne démontre pas non plus que le serveur a renvoyé une URL.
 
-### 25.9. Ce qui reste à établir
+### 25.9. Déduplication et cache dans EventGroupViewModel
+
+L'examen de `EventGroupViewModel.h0(eventId, deviceId)` et de sa coroutine `EventGroupViewModel$fetchVideoUrl$2` permet désormais de préciser le traitement des invocations répétées du callback StoryViewer.
+
+**A. Protection contre les demandes simultanées**
+
+Avant de lancer la coroutine, `h0` consulte un ensemble (`Set`) contenant les identifiants d'événements dont le traitement est en cours.
+
+La méthode tente d'ajouter l'`eventId` à cet ensemble.
+
+- Si l'ajout réussit, le traitement peut être lancé dans le `ViewModelScope`.
+- Si l'identifiant est déjà présent, la méthode retourne sans lancer une nouvelle coroutine.
+
+Cette protection empêche donc plusieurs traitements simultanés pour un même `eventId` dans cette instance du ViewModel.
+
+**B. Cache et délai de validité**
+
+La méthode consulte également :
+- une map de résultats indexée par `eventId` ;
+- une map d'horodatages indexée par `eventId`.
+
+Lorsqu'un résultat existe et que son horodatage est âgé de moins de 400 000 ms (6 min 40 s), une nouvelle demande est abandonnée.
+
+Si le résultat est plus ancien, le code retire l'entrée correspondante avant de tenter un nouveau traitement.
+
+**C. Enregistrement du résultat**
+
+La coroutine `fetchVideoUrl$2` :
+1. récupère les données de l'événement ;
+2. tente d'obtenir les informations vidéo via le parcours `WyzeEventManager` ;
+3. extrait l'URL de `WyzeEventVideoUrlData` ;
+4. enregistre le résultat dans la map du ViewModel ;
+5. enregistre l'heure courante dans la map d'horodatages ;
+6. retire l'`eventId` de l'ensemble des traitements en cours.
+
+Les chemins d'événement introuvable, d'exception et d'annulation comportent également un retrait de l'identifiant.
+
+**D. Conséquence pour StoryViewer**
+
+Les deux premiers effets Compose peuvent invoquer le callback pour le même événement courant.
+
+Cependant, lorsque ces invocations atteignent `EventGroupViewModel.h0`, le mécanisme du `Set` empêche le lancement de deux traitements simultanés pour le même `eventId`.
+
+Le troisième effet peut, lui, déclencher le traitement d'un événement différent, notamment l'événement suivant.
+
+**Limite importante :** les structures de déduplication et de cache sont indexées par `eventId`, et non par le couple `eventId` / `deviceId`. La protection ne distingue donc pas deux appareils si un même identifiant d'événement leur était présenté.
+
+Cette analyse démontre la déduplication au niveau du ViewModel. Elle ne démontre pas à elle seule le nombre de requêtes HTTP émises dans tous les scénarios, ni la validité de l'URL retournée par le serveur.
+
+**Références DEX :**
+- `EventGroupViewModel.h0(String,String)` : `0x180568–0x180640`.
+- Ajout à l'ensemble des traitements en cours : `0x180606–0x180616`.
+- Lancement de la coroutine : `0x180618–0x180640`.
+- Coroutine `EventGroupViewModel$fetchVideoUrl$2` : `0x177b84–0x178248`.
+- Retrait de l'identifiant après traitement : `0x1781cc–0x1781e2`.
+- Enregistrement de l'URL : `0x178138–0x178164`.
+- Enregistrement de l'horodatage : `0x17816a–0x178190`.
+
+### 25.10. Ce qui reste à établir
 
 Les vérifications statiques suivantes restent pertinentes :
 
@@ -5630,7 +5688,7 @@ Les vérifications des points 1 à 3 sont prioritaires pour comprendre le compor
 
 Le point 4 doit rester strictement statique. Aucun renouvellement de jeton ne doit être déclenché pendant les essais courants.
 
-### 25.10. Conclusion et statut au 9 décembre 2026
+### 25.11. Conclusion et statut au 9 décembre 2026
 
 Les conclusions suivantes sont désormais établies statiquement :
 
