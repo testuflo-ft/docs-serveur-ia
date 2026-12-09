@@ -4,7 +4,7 @@
 
 Document de référence technique — Projet d'archivage local des événements vidéo Wyze.
 - **Statut global :** audit exploratoire en cours ; événement GW_BE1 du 23 novembre identifié avec ressource KVS v3 ; analyse statique d'Optimyze approfondie ; récupération et reconstruction d'un véritable clip Wyze non encore démontrées.
-- **Dernière mise à jour :** 2 décembre 2026 — analyse statique de `requestDownloadUrlV2`, du filtre KVS et du préchargement Media3.
+- **Dernière mise à jour :** 9 décembre 2026 — analyse statique de `requestDownloadUrlV2`, du filtre KVS et du préchargement Media3.
 - **NAS cible :** Synology SERVOR — DSM 7.4.1-90080 — x86_64.
 - **Caméra pilote :** Wyze Video Doorbell Pro — « Sonnette Grille ».
 - **Modèle :** GW_BE1.
@@ -5333,3 +5333,286 @@ Il faut poursuivre l'analyse sans confondre :
 - reconstruction d'un MP4 autonome.
 
 **État au 3 décembre 2026 :** Signature2 reconstituée statiquement jusqu'à la variante HMAC native ; tables `initKey` et `initKC()` identifiées et distinguées, mais leur déclenchement reste à établir ; parcours `requestDownloadUrlV2` relié statiquement à `WyzeEventNet.u()` ; ressource KVS v3 acceptée par le filtre applicatif étudié ; préchargement Media3 identifié ; raccord entre les deux parcours non établi ; aucune URL réelle obtenue ; aucun clip téléchargé ; aucun appel réseau Wyze supplémentaire ; aucune modification de production.
+
+## 25. Complément d'analyse statique — chemin Replay Ktor et effets Compose du StoryViewer — 9 décembre 2026
+
+### 25.1. Périmètre et méthode
+
+Cette étape complète les analyses des §§22 et 23 à partir des dumps DEX de l'APK Wyze 3.26.0.1046 (versionCode 62746).
+
+L'analyse porte sur :
+
+- le raccord complet entre `EventGroupViewModel.fetchVideoUrl$2` et l'implémentation Ktor de Replay v4 ;
+- la génération éventuelle de `Signature2` dans ce parcours ;
+- la distinction avec l'implémentation `WyzeEventNet.u()` ;
+- les trois effets Compose du `StoryViewerScreenKt` qui déclenchent le callback de demande d'URL vidéo.
+
+Aucune bibliothèque native n'a été exécutée. Aucun appel réseau Wyze n'a été effectué. Aucun jeton n'a été renouvelé et aucune vidéo n'a été téléchargée.
+
+### 25.2. Chaîne d'appel complète du chemin Replay Ktor standard
+
+Le raccord précédemment incomplet entre le ViewModel et l'implémentation Ktor est désormais établi.
+
+Chaîne d'appel :
+
+```text
+EventGroupViewModel.fetchVideoUrl$2
+    -> kwc.f(...)
+    -> Liwc.f(...)
+    -> EventGroupRepositoryRemoteImplementation.f(...)
+    -> EventGroupRepositoryRemoteImplementation$getKvsReplayUrl$1
+    -> GET /app/v4/replay_url
+```
+
+La coroutine `getKvsReplayUrl$1` construit une requête vers :
+
+```text
+https://kvs-service.wyzecam.com/app/v4/replay_url
+```
+
+Les paramètres de requête identifiés sont :
+
+- `device_id`
+- `product_model`
+- `start_time`
+- `end_time`
+- `is_live`
+- `resource_version`
+
+Le chemin de lecture standard transmet `is_live=false`.
+
+Un en-tête `Authorization` est ajouté à la requête.
+
+Le paramètre `resource_version` est transmis sous forme d'entier depuis le ViewModel, puis sérialisé dans les paramètres de requête Ktor. Pour l'événement étudié, la valeur propagée est `3`.
+
+Le raccord entre le ViewModel, les wrappers intermédiaires et la coroutine du repository est donc établi statiquement. Il ne s'agit plus d'une simple concordance de signatures de méthodes.
+
+### 25.3. Signature2 : distinction entre le chemin Ktor et WyzeEventNet
+
+Il est nécessaire de distinguer deux implémentations qui utilisent le même endpoint Replay v4.
+
+**A. Chemin Ktor standard**
+
+Le chemin `EventGroupRepositoryRemoteImplementation$getKvsReplayUrl$1` construit la requête avec Authorization et les six paramètres décrits en §25.2.
+
+Aucun paramètre `appid` n'est transmis explicitement par cette méthode.
+
+L'intercepteur Ktor commun appelle `KtorDiModuleInterceptUtilKt.d(...)` en lui transmettant notamment la valeur de l'en-tête `appid`.
+
+Dans cette fonction, lorsque `appid` est nul ou vide, le traitement de génération de Signature2 est ignoré. Le code journalise alors le message :
+
+```text
+is null or empty, skip generate signature 2 process
+```
+
+L'examen de la configuration Ktor étudiée n'a pas mis en évidence d'ajout automatique d'`appid` dans `defaultRequest`.
+
+**Conclusion limitée au parcours étudié :** le chemin Ktor standard ne déclenche pas la génération de Signature2 lorsque l'en-tête `appid` n'est pas présent. Il ne faut donc pas lui appliquer automatiquement les conclusions cryptographiques de la section 22.
+
+Cela ne signifie pas que toutes les requêtes de l'application sont dépourvues de Signature2 : d'autres méthodes savent ajouter explicitement un `appid` et emprunter le mécanisme correspondant.
+
+**B. Chemin WyzeEventNet**
+
+Le chemin `WyzeEventNet.u()` constitue une autre implémentation de `/app/v4/replay_url`.
+
+Il utilise explicitement :
+
+```text
+WpkSignature2Service.builder(...)
+    -> GetBuilder
+    -> getSortParams(...)
+    -> WpkSecurityUtil
+    -> fonction native getSignatureByString(...)
+```
+
+Il ajoute ensuite Signature2 aux en-têtes de la requête.
+
+Ce parcours et le parcours Ktor doivent rester séparés dans toute reconstitution ultérieure.
+
+**C. Autre implémentation Ktor**
+
+Une seconde classe, `ReplayUrlRepositoryRemoteImplementation$getReplayUrl$1`, construit également une requête vers `/app/v4/replay_url`.
+
+Elle utilise elle aussi un `HttpClient` injecté et ajoute Authorization et les paramètres nécessaires.
+
+Son appelant n'a pas été identifié dans cette étape. Il ne faut donc pas l'assimiler au parcours standard de `EventGroupViewModel`.
+
+### 25.4. Contrat de réponse du chemin Ktor standard
+
+La réponse du chemin Ktor est désérialisée dans le modèle `KvsReplayUrlResponse`.
+
+Les champs identifiés sont :
+
+- `code`
+- `message`
+- `data`
+
+La coroutine vérifie que :
+
+- `code == 1` ;
+- `data` est présent et non vide.
+
+Elle peut alors produire une chaîne correspondant au résultat de la demande de replay.
+
+Cette analyse établit le contrat attendu par le code applicatif. Elle ne prouve pas que le serveur a effectivement renvoyé une réponse positive, ni que `data` contient une URL exploitable pour l'événement GW_BE1.
+
+Il ne faut pas transposer automatiquement ce traitement au parseur `WyzeEventNet.z(Response)`, qui constitue un autre chemin de réponse.
+
+### 25.5. Analyse des trois effets Compose du StoryViewer
+
+L'examen de `StoryViewerScreenKt.i` a permis de retrouver trois appels distincts à `EffectsKt.LaunchedEffect`.
+
+Les trois effets utilisent un callback de type `Function2`, qui reçoit deux chaînes correspondant à l'identifiant de l'événement et à l'identifiant de l'appareil.
+
+Le callback est conservé dans les classes de coroutine sous le champ `$onRequestVideoUrl`.
+
+Les trois effets ne possèdent pas les mêmes clés et ne sont pas soumis aux mêmes conditions.
+
+#### 25.5.1. Premier effet : demande systématique pour l'événement courant
+
+Le premier effet est construit lorsque l'événement courant existe et que son identifiant n'est pas vide.
+
+Sa clé Compose est l'identifiant de l'événement courant.
+
+La coroutine associée :
+
+1. récupère `$currentEvent` ;
+2. appelle `currentEvent.k()` pour obtenir la première chaîne ;
+3. appelle `currentEvent.i()` pour obtenir la seconde chaîne ;
+4. invoque `$onRequestVideoUrl` avec ces deux valeurs.
+
+Aucun test de `$isActive` n'est effectué dans cette coroutine.
+
+Cet effet peut donc déclencher le callback pour l'événement courant indépendamment du fait que la page correspondante soit la page actuellement active du pager.
+
+#### 25.5.2. Deuxième effet : demande pour l'événement courant lorsque la page est active
+
+Le deuxième effet possède deux clés Compose :
+
+- la valeur booléenne `isActive` ;
+- l'identifiant de l'événement courant.
+
+La valeur `isActive` est calculée à partir de la comparaison entre la page courante du `PagerState` et l'index de l'élément concerné.
+
+La coroutine vérifie explicitement `$isActive`.
+
+Si la valeur est fausse, elle ne déclenche pas le callback.
+
+Si elle est vraie, elle transmet à `$onRequestVideoUrl` les deux identifiants de l'événement courant.
+
+L'effet est donc relancé lorsque l'identifiant de l'événement change ou lorsque son état actif change.
+
+#### 25.5.3. Troisième effet : demande pour l'événement suivant lorsque la page est active
+
+Le troisième effet n'est construit que si l'événement suivant existe et possède un identifiant non vide.
+
+Ses clés Compose sont :
+
+- la valeur booléenne `isActive` ;
+- l'identifiant de l'événement suivant.
+
+La coroutine vérifie également `$isActive`.
+
+Lorsque cette valeur est vraie, elle transmet au callback les deux identifiants de `$nextEvent`.
+
+Cet effet correspond donc à une demande concernant l'événement suivant, et non l'événement courant.
+
+Il peut être interprété comme un mécanisme de préparation anticipée du média de l'événement suivant lorsque la page courante est active.
+
+### 25.6. Conséquence : plusieurs demandes de callback peuvent concerner le même événement
+
+Les deux premiers effets peuvent tous deux appeler le callback pour l'événement courant :
+
+- le premier sans condition d'activité ;
+- le deuxième lorsque la page est active.
+
+Il existe donc, dans le code statique, une possibilité de double invocation du callback pour le même événement lorsque les deux effets sont actifs.
+
+Le troisième effet ajoute une demande distincte pour l'événement suivant lorsque la page courante est active.
+
+Cette observation ne prouve pas que trois requêtes réseau distinctes sont systématiquement émises.
+
+Il faut encore examiner le callback situé en aval, le ViewModel et les éventuels mécanismes de cache, de déduplication, d'annulation ou de remplacement des demandes. Une invocation du callback ne correspond pas nécessairement à une nouvelle requête HTTP.
+
+### 25.7. Références DEX et offsets
+
+Les éléments déterminants se trouvent dans `base-classes21.txt`.
+
+**Construction des trois effets dans `StoryViewerScreenKt.i` :**
+
+- Premier `LaunchedEffect`, clé correspondant à l'identifiant de l'événement courant : `0x1709d2`.
+- Deuxième `LaunchedEffect`, clés `isActive` et identifiant de l'événement courant : `0x170a4a`.
+- Troisième `LaunchedEffect`, clés `isActive` et identifiant de l'événement suivant : `0x170ada`.
+
+Les instructions correspondantes se trouvent dans le corps de `StoryViewerScreenKt.i`, autour de la zone `0x170948–0x170ada`.
+
+**Coroutines associées :**
+
+| Effet | Classe de coroutine | `invokeSuspend` |
+|---|---|---:|
+| Événement courant, sans condition d'activité | `StoryViewerScreenKt$StoryViewerScreen$7$3$1$4$3$3$1$1$1$1` | `0x16fa8c` |
+| Événement courant, si actif | `StoryViewerScreenKt$StoryViewerScreen$7$3$1$4$3$3$1$1$2$1` | `0x16fb80` |
+| Événement suivant, si actif | `StoryViewerScreenKt$StoryViewerScreen$7$3$1$4$3$3$1$1$3$1` | `0x16fc84` |
+
+Les appels au callback sont respectivement visibles à :
+
+- `0x16facc` ;
+- `0x16fbc8` ;
+- `0x16fccc`.
+
+Les tests de `$isActive` sont visibles dans les deux dernières coroutines :
+
+- `0x16fba4–0x16fba8` ;
+- `0x16fca8–0x16fcac`.
+
+Le code montre explicitement que les deux coroutines conditionnelles abandonnent l'appel au callback lorsque `$isActive` est faux.
+
+### 25.8. Raccord avec le ViewModel et Replay v4
+
+Le callback `$onRequestVideoUrl` constitue le point de sortie du composable StoryViewer vers la logique applicative de récupération d'URL.
+
+La chaîne étudiée relie ce callback au ViewModel, puis au parcours de demande de vidéo et à Replay v4.
+
+Cette analyse permet de distinguer :
+
+1. la décision Compose de demander une URL pour l'événement courant ;
+2. la demande conditionnelle pour l'événement courant actif ;
+3. la demande anticipée pour l'événement suivant ;
+4. le traitement de la demande par le ViewModel ;
+5. la construction de la requête Replay v4.
+
+Elle ne démontre pas que le callback a été exécuté pour l'événement GW_BE1 de la capture du 23 novembre 2026.
+
+Elle ne démontre pas non plus que le serveur a renvoyé une URL.
+
+### 25.9. Ce qui reste à établir
+
+Les vérifications statiques suivantes restent pertinentes :
+
+1. Examiner le callback exact transmis comme `$onRequestVideoUrl` et confirmer l'intégralité de son raccord au ViewModel.
+2. Déterminer si le ViewModel déduplique les demandes portant sur le même couple `event_id` / `device_id`.
+3. Identifier les éventuels mécanismes d'annulation ou de remplacement des demandes lorsque les clés Compose changent.
+4. Examiner les conditions exactes du traitement de l'erreur d'authentification et du déclenchement du renouvellement de jeton dans l'intercepteur Ktor, sans exécuter ce mécanisme.
+5. Poursuivre le raccord entre l'URL issue de Replay v4 et l'URI consommée par le préchargement Media3.
+
+Les vérifications des points 1 à 3 sont prioritaires pour comprendre le comportement du lecteur et éviter de confondre les invocations du callback avec les requêtes HTTP réellement émises.
+
+Le point 4 doit rester strictement statique. Aucun renouvellement de jeton ne doit être déclenché pendant les essais courants.
+
+### 25.10. Conclusion et statut au 9 décembre 2026
+
+Les conclusions suivantes sont désormais établies statiquement :
+
+- Le chemin Replay Ktor standard est raccordé depuis `EventGroupViewModel.fetchVideoUrl$2` jusqu'à `getKvsReplayUrl$1`.
+- Il construit une requête vers `/app/v4/replay_url` avec les six paramètres identifiés et Authorization.
+- Il ne fournit pas explicitement d'`appid` dans la méthode étudiée.
+- L'intercepteur Ktor ignore la génération de Signature2 lorsque l'en-tête `appid` est absent.
+- Le chemin Ktor standard doit être distingué de `WyzeEventNet.u()`, qui utilise Signature2.
+- Le contrat de réponse du chemin Ktor attend `code == 1` et un champ `data` non vide.
+- Trois effets Compose distincts demandent une URL vidéo pour l'événement courant ou l'événement suivant.
+- Les clés de relancement de ces effets sont identifiées.
+- Les deux effets conditionnels vérifient explicitement l'état `isActive`.
+- Le premier effet peut demander l'URL de l'événement courant sans attendre que sa page soit active.
+- Le code autorise une possible double invocation du callback pour l'événement courant, mais le nombre de requêtes HTTP réellement émises reste inconnu.
+
+**Aucun résultat serveur supplémentaire n'a été obtenu. Aucun appel réseau Wyze, aucun renouvellement de jeton, aucun téléchargement et aucune modification de production n'ont été effectués.**
