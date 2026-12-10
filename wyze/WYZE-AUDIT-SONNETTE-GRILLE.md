@@ -5674,19 +5674,22 @@ Cette analyse démontre la déduplication au niveau du ViewModel. Elle ne démon
 - Enregistrement de l'URL : `0x178138–0x178164`.
 - Enregistrement de l'horodatage : `0x17816a–0x178190`.
 
-### 25.10. Ce qui reste à établir
+### 25.10. État des vérifications restantes
 
-Les vérifications statiques suivantes restent pertinentes :
+Les points suivants ont été résolus depuis la rédaction initiale de cette section :
 
-1. Examiner le callback exact transmis comme `$onRequestVideoUrl` et confirmer l'intégralité de son raccord au ViewModel.
-2. Déterminer si le ViewModel déduplique les demandes portant sur le même couple `event_id` / `device_id`.
-3. Identifier les éventuels mécanismes d'annulation ou de remplacement des demandes lorsque les clés Compose changent.
-4. Examiner les conditions exactes du traitement de l'erreur d'authentification et du déclenchement du renouvellement de jeton dans l'intercepteur Ktor, sans exécuter ce mécanisme.
-5. Poursuivre le raccord entre l'URL issue de Replay v4 et l'URI consommée par le préchargement Media3.
+1. **Callback StoryViewer → ViewModel : résolu.** Le raccord est démontré dans le parcours réel de l'onglet Événements : `m89.invoke()` → `DaeventgrouptabScreenKt.E()` → `EventGroupViewModel.h0()`.
+2. **Déduplication : résolue.** Le ViewModel utilise un ensemble des événements en cours et un cache indexés par `eventId`, et non par le couple `eventId` / `deviceId`.
+3. **Indépendance des traitements : établie.** Le callback déclenche une coroutine dans le `ViewModelScope`. L'annulation d'un `LaunchedEffect` ne suffit donc pas à annuler cette coroutine.
 
-Les vérifications des points 1 à 3 sont prioritaires pour comprendre le comportement du lecteur et éviter de confondre les invocations du callback avec les requêtes HTTP réellement émises.
+Les investigations encore ouvertes sont :
 
-Le point 4 doit rester strictement statique. Aucun renouvellement de jeton ne doit être déclenché pendant les essais courants.
+1. Examiner plus précisément les conditions de sélection entre le parcours Ktor `/app/v4/replay_url` et le parcours de repli `WyzeEventNet.u()`.
+2. Déterminer le comportement exact lorsque le parcours de repli ne renvoie pas d'URL HTTPS exploitable.
+3. Poursuivre le raccord entre l'URL obtenue par `EventGroupViewModel` et l'URI consommée par le lecteur et le préchargement Media3.
+4. Examiner les conditions exactes du traitement des erreurs d'authentification et du renouvellement de jeton dans l'intercepteur Ktor, sans exécuter ce mécanisme.
+
+Aucun renouvellement de jeton, aucune requête réseau Wyze et aucun téléchargement ne doivent être déclenchés pendant ces investigations statiques.
 
 ### 25.11. Conclusion et statut au 9 décembre 2026
 
@@ -5705,3 +5708,87 @@ Les conclusions suivantes sont désormais établies statiquement :
 - Le code autorise une possible double invocation du callback pour l'événement courant, mais le nombre de requêtes HTTP réellement émises reste inconnu.
 
 **Aucun résultat serveur supplémentaire n'a été obtenu. Aucun appel réseau Wyze, aucun renouvellement de jeton, aucun téléchargement et aucune modification de production n'ont été effectués.**
+
+### 25.12. Raccord effectif du callback StoryViewer au ViewModel et parcours de repli Replay
+
+L'analyse des appelants de `StoryViewerScreenKt` permet désormais de démontrer le raccord effectif entre les effets Compose et `EventGroupViewModel`.
+
+**A. Callback effectivement transmis**
+
+Dans `DaeventgrouptabScreenKt`, le code crée une instance de `m89` en lui transmettant l'instance de `EventGroupViewModel`.
+
+Cette instance est ensuite passée comme paramètre `Function2` au composable `StoryViewerScreenKt.E(...)`.
+
+La méthode `m89.invoke(String,String)` délègue à `DaeventgrouptabScreenKt.E(viewModel,eventId,deviceId)`, qui appelle directement :
+
+`EventGroupViewModel.h0(eventId,deviceId)`.
+
+Le raccord réel est donc :
+
+`StoryViewerScreenKt` → `m89.invoke()` → `DaeventgrouptabScreenKt.E()` → `EventGroupViewModel.h0()`.
+
+**B. Distinction avec le callback neutre**
+
+La classe `m8r` appelle `StoryViewerScreenKt.j(String,String)`.
+
+Cette dernière méthode ne fait que vérifier ses deux arguments puis retourner `Unit` : elle ne déclenche aucune demande vidéo.
+
+Toutefois, dans le parcours de l'onglet Événements étudié, le parent transmet explicitement `m89`. `m8r` correspond au callback neutre utilisé lorsque le paramètre facultatif n'est pas fourni. Il ne faut donc pas confondre ce cas avec le parcours réel de l'onglet Événements.
+
+**C. Conséquence des cycles de vie Compose**
+
+Les trois effets `LaunchedEffect` déclenchent le callback.
+
+Celui-ci appelle `h0`, qui lance ensuite `fetchVideoUrl$2` dans le `ViewModelScope`.
+
+La coroutine de récupération vidéo est donc distincte de celle du `LaunchedEffect`. Le changement des clés Compose et l'annulation de l'effet ne suffisent pas à annuler le traitement déjà lancé dans le ViewModel.
+
+Une éventuelle annulation doit être recherchée dans le cycle de vie du ViewModel ou dans un mécanisme explicite de gestion de la coroutine.
+
+**D. Le parcours Ktor possède un parcours de repli Signature2**
+
+L'analyse de `EventGroupViewModel$fetchVideoUrl$2` montre que la récupération d'URL ne repose pas exclusivement sur le chemin Ktor.
+
+Le code tente d'abord `kwc.f(...)`, qui construit la requête Ktor vers `/app/v4/replay_url`.
+
+Lorsque le résultat ne fournit pas l'URL attendue, le code peut poursuivre par un parcours de repli :
+
+1. récupération des données de l'événement via `WyzeEventManager.G(...)` ;
+2. sélection d'un événement `WyzeEventData` ;
+3. appel de `WyzeEventManager.Q(...)` ;
+4. délégation à `WyzeEventManager.O(...)` ;
+5. dans le parcours KVS concerné, appel de `WyzeEventNet.u(...)` ;
+6. extraction de l'URL depuis `WyzeEventVideoUrlData`.
+
+`WyzeEventNet.u()` utilise le mécanisme Signature2 étudié précédemment.
+
+Il faut donc distinguer deux niveaux :
+
+- le parcours primaire Ktor, sans ajout explicite d'`appid` dans la méthode étudiée ;
+- le parcours de repli, qui peut utiliser `WyzeEventNet.u()` et son mécanisme Signature2.
+
+L'absence de Signature2 dans la première requête ne signifie donc pas que le parcours complet de récupération d'URL ne peut pas employer Signature2.
+
+**E. Références DEX**
+
+`base-classes21.txt` :
+
+- Création et transmission du callback `m89` : `0x145c4a`.
+- Implémentation `m89.invoke(String,String)` : `0x0dd944`.
+- Délégation `DaeventgrouptabScreenKt.E()` : `0x142af8`.
+- Méthode neutre `StoryViewerScreenKt.j()` : `0x170f6c`.
+- Implémentation de `EventGroupViewModel.h0()` : `0x180568`.
+- Coroutine `EventGroupViewModel$fetchVideoUrl$2` : `0x177b84–0x178248`.
+
+`base-classes14.txt` :
+
+- `WyzeEventManager.O(WyzeEventData,boolean,Continuation)` : `0x130348`.
+- Vérification de la disponibilité de l'appareil et du type d'événement : `0x130412–0x130476`.
+- Construction des paramètres de repli et appel `WyzeEventNet.u(...)` : `0x13047a–0x130508`.
+
+**Limites**
+
+Cette analyse établit le chemin applicatif et ses mécanismes de repli, mais ne prouve pas qu'un serveur a effectivement répondu avec une URL pour `GW_BE1`.
+
+Aucune URL réelle, aucun manifeste DASH, aucun flux KVS et aucun fichier vidéo n'ont encore été obtenus dans cette investigation.
+
