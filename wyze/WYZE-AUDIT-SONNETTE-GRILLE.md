@@ -5866,3 +5866,21 @@ Il reste à établir :
 5. la relation éventuelle entre les URL vidéo produites par `DbUtils.parseJson` et le mécanisme de lecture utilisé par le lecteur Doorbell.
 
 À ce stade, le raccord entre le contrôleur Doorbell, l'appel `getEventListByCount` et le parsing de la réponse est démontré statiquement. La récupération effective d'une URL vidéo exploitable pour GW_BE1 ne l'est pas.
+
+### 26.5. Contrat réseau de getEventListByCount
+
+La déclaration et le corps de `DBCloudApi.getEventListByCount` sont localisés dans `base-classes14.txt`, méthode `0x0c01d8`.
+
+L’appel construit un objet JSON avec les champs suivants :
+- `sv` : constante `"b5849fbf22244b3da854360ceeb23050"`.
+- `device_mac` : adresse MAC reçue en paramètre.
+- `event_type` : chaîne reçue en paramètre.
+- `event_value` : entier reçu en paramètre, ajouté uniquement s'il est non nul.
+- `search_time` : valeur `long` reçue en paramètre.
+- `count` et `order_by` : deux entiers reçus en paramètres.
+
+La requête est un POST vers `/app/v2/device/get_event_list_by_count`, via `WpkHLService.postString(...)`, avec le JSON transmis par `addContent(...)`.
+
+**Limites :** l'unité et la sémantique exacte de `search_time`, ainsi que les valeurs attendues pour `count` et `order_by`, ne sont pas encore établies. Cette API de liste d'événements ne doit pas être confondue avec l'API Replay KVS v4.
+
+**Preuve statique :** APK Wyze 3.26.0.1046, `base-classes14.txt`, méthode `DBCloudApi.getEventListByCount`, offset `0x0c01d8`, instructions `0000–006a`.
