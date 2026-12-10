@@ -5792,3 +5792,77 @@ Cette analyse établit le chemin applicatif et ses mécanismes de repli, mais ne
 
 Aucune URL réelle, aucun manifeste DASH, aucun flux KVS et aucun fichier vidéo n'ont encore été obtenus dans cette investigation.
 
+## 26. Analyse du chemin historique Doorbell — DBCloudApi.getEventListByCount
+
+### 26.1. Raccord entre LiveMenuController et la récupération des événements
+
+L'analyse statique de `base-classes5.txt` établit que la méthode :
+
+`LiveMenuController.a(long)`
+
+instancie le callback `LiveMenuController$3`, puis le transmet à :
+
+`DBCloudApi.getEventListByCount(...)`.
+
+L'appel est visible à l'offset DEX `0x1f8c44`.
+
+Les arguments transmis sont :
+
+- `Context` obtenu via `ViewController.a()` ;
+- `C.currentCamMac` ;
+- chaîne `"1"` ;
+- entier `0` ;
+- valeur `long` reçue par `LiveMenuController.a(long)` ;
+- entier `20` ;
+- entier `0` ;
+- callback `LiveMenuController$3`.
+
+La signification exacte des paramètres numériques et de la valeur `long` reste à déterminer à partir de la déclaration de `getEventListByCount` et des appelants de `LiveMenuController.a(long)`.
+
+### 26.2. Traitement de la réponse par LiveMenuController$3
+
+Le callback `LiveMenuController$3` est défini dans `base-classes5.txt`.
+
+- Constructeur : `0x1f6584`.
+- `onError(...)` : `0x1f65a0`.
+- `onResponse(CommSuccessData,int)` : `0x1f65e0`.
+
+Dans `onResponse`, le code :
+
+1. vérifie `CommSuccessData.isSuccess()` ;
+2. récupère la réponse avec `CommSuccessData.getData()` ;
+3. construit un `JSONObject` à partir de la chaîne reçue ;
+4. appelle `DbUtils.parseJson(JSONObject)` à `0x1f661e` ;
+5. transmet la liste obtenue à `LiveMenuController.a(List)` à `0x1f662a`.
+
+Le message d'erreur journalisé par `onError` est `getEventListByCount error :`.
+
+### 26.3. Nature des objets produits par le parseur
+
+L'analyse de `DbUtils.parseJson(JSONObject)` dans `base-classes3.txt` établit que ce parseur lit la racine `event_list` et construit des objets `DbEventData`.
+
+Chaque événement peut contenir une liste `file_list`, avec des entrées de type 1 (image) ou de type 2 (vidéo).
+
+Pour les entrées vidéo, le parseur affecte notamment :
+
+- `file_id` ;
+- `url` vers `videoUrl` ;
+- `status` vers `alarm_video_status` ;
+- les champs d'algorithme et de mot de passe de chiffrement ;
+- `videoType = 1`.
+
+Ce parseur ne doit pas être confondu avec `WyzeEventPlayerHelper.parseJson`, qui construit des objets `WpkEventData`.
+
+### 26.4. Limites et vérifications restantes
+
+La déclaration de `DBCloudApi.getEventListByCount` n'est pas encore retrouvée dans les éléments examinés.
+
+Il reste à établir :
+
+1. le contrat exact de ses paramètres ;
+2. l'endpoint appelé ;
+3. la signification du paramètre `long` ;
+4. la signification des constantes `20` et `0` ;
+5. la relation éventuelle entre les URL vidéo produites par `DbUtils.parseJson` et le mécanisme de lecture utilisé par le lecteur Doorbell.
+
+À ce stade, le raccord entre le contrôleur Doorbell, l'appel `getEventListByCount` et le parsing de la réponse est démontré statiquement. La récupération effective d'une URL vidéo exploitable pour GW_BE1 ne l'est pas.
