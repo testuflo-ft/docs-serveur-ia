@@ -5896,3 +5896,64 @@ La pagination supplémentaire est associée à `LiveMenuController$14`, classe q
 `L()` vérifie ensuite deux conditions : le premier événement de la liste doit être antérieur à la borne `X - 48 heures`, et la liste doit contenir au moins 19 éléments. Si ces conditions sont réunies, `L()` rappelle `a(J)V` en lui transmettant le timestamp du premier événement (`base-classes5.txt`, méthode `L()V`, offset `0x1f779c`).
 
 Cette chaîne établit le mécanisme de pagination temporelle du contrôleur Doorbell : chargement initial à partir de l'heure de création, puis chargement supplémentaire à partir du timestamp du premier événement lorsque le défilement atteint les conditions prévues.
+
+### 26.8. Modèle ServiceSecurityCameraEvent et parcours de lecture associé
+
+L'analyse complémentaire des DEX met en évidence un second modèle d'événement : `com.wyze.plugin.servicebasic.models.ServiceSecurityCameraEvent`.
+
+**A. Héritage du modèle commun**
+
+La déclaration de classe dans `base-classes16.txt` établit :
+
+`ServiceSecurityCameraEvent extends WpkEventData`
+
+Ce modèle hérite donc des propriétés et mécanismes communs de `WpkEventData`, notamment ceux utilisés pour les données KVS et l'état de lecture.
+
+**B. Parseur JSON**
+
+La méthode statique `Ls7q.x(JSONObject)` construit un `ServiceSecurityCameraEvent`.
+
+L'analyse de son corps a identifié la lecture des champs :
+- `event_id`, `device_id`, `device_model` ;
+- `event_value`, `event_ts`, `read_state`, `thumbnail_only` ;
+- `file_list` ;
+- `event_params.link_device_mac_list` ;
+- `event_resources`.
+
+Pour les ressources KVS, le parseur lit notamment `resource_type`, `resource_version`, `begin_time` et `end_time`. Lorsque `end_time` vaut zéro, il positionne `WpkEventData.isLive` à 1.
+
+Pour les événements dont `event_value` vaut `"10"`, `"12"` ou `"13"`, `begin_time` intervient également dans la détermination du début de l'événement.
+
+**C. Conversion depuis WyzeEventData**
+
+Dans `base-classes23.txt`, une méthode statique est référencée :
+
+`Ls7q.y(WyzeEventData): ServiceSecurityCameraEvent`
+
+L'appel est visible à l'offset `0x0f08dc`.
+
+Cette méthode constitue un point de conversion entre le modèle `WyzeEventData` et `ServiceSecurityCameraEvent`. Les champs effectivement transférés et les conditions de cette conversion restent à examiner.
+
+**D. Consommation par les composants de lecture**
+
+Les références de `base-classes23.txt` montrent que `ServiceSecurityCameraEvent` est utilisé par plusieurs composants :
+
+- `RecordEventVideoCard` conserve l'événement dans son champ `n`.
+- Le composant peut construire un Intent vers `ServiceDoorbellPlaybackActivity.i3(...)`.
+- Un autre parcours construit un Intent vers `ServiceFullScreenSimplePlayerActivity.u3(...)`.
+- `T2MonitoringEventsActivity.t3(...)` utilise les méthodes `Ls7q.D(...)` et `Ls7q.C(...)` pour traiter l'événement.
+
+Ces références démontrent que le modèle est consommé par des parcours applicatifs de lecture, et pas uniquement par le parseur JSON.
+
+**E. Limites**
+
+Il n'est pas encore démontré que `Ls7q.x(JSONObject)` est le parseur utilisé par l'API historique `getEventListByCount`, ni qu'il alimente directement la liste d'événements de `GW_BE1`.
+
+Il faut également éviter de confondre le champ `isLive` hérité de `WpkEventData` avec le paramètre `is_live` de Replay v4 tant que leur correspondance exacte n'a pas été démontrée.
+
+**Références DEX :**
+- `base-classes16.txt`, déclaration de `ServiceSecurityCameraEvent` : lignes 1224369–1224373.
+- `base-classes16.txt`, corps de `Ls7q.x(JSONObject)` : offsets `0x12f898–0x12fdfe`.
+- `base-classes23.txt`, conversion `Ls7q.y(WyzeEventData)` : appel à `0x0f08dc`.
+- `base-classes23.txt`, parcours `RecordEventVideoCard` vers les activités de lecture : autour de `0x1ca5a0–0x1ca626`.
+- `base-classes23.txt`, traitement par `T2MonitoringEventsActivity` : autour de `0x178130–0x1781f2`.
