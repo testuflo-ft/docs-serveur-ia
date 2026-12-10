@@ -5884,3 +5884,15 @@ La requête est un POST vers `/app/v2/device/get_event_list_by_count`, via `WpkH
 **Limites :** l'unité et la sémantique exacte de `search_time`, ainsi que les valeurs attendues pour `count` et `order_by`, ne sont pas encore établies. Cette API de liste d'événements ne doit pas être confondue avec l'API Replay KVS v4.
 
 **Preuve statique :** APK Wyze 3.26.0.1046, `base-classes14.txt`, méthode `DBCloudApi.getEventListByCount`, offset `0x0c01d8`, instructions `0000–006a`.
+
+### 26.7. Initialisation temporelle et déclenchement de la pagination
+
+Le constructeur `LiveMenuController.<init>()V` initialise le champ `X:J` avec `System.currentTimeMillis()` (`base-classes5.txt`, offset `0x1f71da–0x1f71e2`). Ce champ représente donc l'heure courante en millisecondes au moment de la construction du contrôleur.
+
+Lors de `J()V`, le contrôleur initialise sa liste `F`, appelle `s()`, puis transmet `X` à `a(J)V` (`0x1f76c2–0x1f76cc`). Le premier chargement utilise donc comme `search_time` l'heure de création du contrôleur.
+
+La pagination supplémentaire est associée à `LiveMenuController$14`, classe qui hérite de `RecyclerView.OnScrollListener`. Dans sa méthode `onScrollStateChanged(RecyclerView, int)`, le contrôleur appelle `L()` lorsque la liste contient au moins 20 éléments (`base-classes5.txt`, offset `0x1f53de–0x1f53ea`).
+
+`L()` vérifie ensuite deux conditions : le premier événement de la liste doit être antérieur à la borne `X - 48 heures`, et la liste doit contenir au moins 19 éléments. Si ces conditions sont réunies, `L()` rappelle `a(J)V` en lui transmettant le timestamp du premier événement (`base-classes5.txt`, méthode `L()V`, offset `0x1f779c`).
+
+Cette chaîne établit le mécanisme de pagination temporelle du contrôleur Doorbell : chargement initial à partir de l'heure de création, puis chargement supplémentaire à partir du timestamp du premier événement lorsque le défilement atteint les conditions prévues.
