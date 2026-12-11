@@ -5957,3 +5957,235 @@ Il faut également éviter de confondre le champ `isLive` hérité de `WpkEventD
 - `base-classes23.txt`, conversion `Ls7q.y(WyzeEventData)` : appel à `0x0f08dc`.
 - `base-classes23.txt`, parcours `RecordEventVideoCard` vers les activités de lecture : autour de `0x1ca5a0–0x1ca626`.
 - `base-classes23.txt`, traitement par `T2MonitoringEventsActivity` : autour de `0x178130–0x1781f2`.
+
+### 27. Parcours applicatif de téléchargement des vidéos KVS : downloadKvs et Downloader
+
+L'analyse du rapport d'extraction DEX de Wyze 3.26.0.1046 a permis de reconstituer le parcours applicatif utilisé par le téléchargement explicite d'une vidéo d'événement KVS.
+
+Ce parcours est distinct, au niveau de son point d'entrée, du préchargement vidéo utilisé par le lecteur. Il ne constitue toutefois pas un moteur indépendant de Media3 : le composant `com.wyze.eventplayer.download2.Downloader` utilise lui-même `androidx.media3.exoplayer.offline.DownloadManager`, ainsi qu'une source réseau fondée sur OkHttp.
+
+#### 27.1. Point d'entrée : KvsViewModel.downloadEventVideoFile
+
+Dans `base-classes11.txt`, la méthode :
+
+`KvsViewModel.downloadEventVideoFile(Context, IMediaEventVideo)`
+
+est localisée à l'offset `0x19cacc`.
+
+Elle publie d'abord un état `Loading`, puis appelle `IMedia.getUri()`.
+
+Si l'URI est disponible, elle construit un callback et délègue le téléchargement à :
+
+`WyzeMediaPlayerUtils.downloadKvs(Context, IMediaEventVideo, Function1)`.
+
+Si l'URI est nulle, le ViewModel publie une erreur indiquant que l'URL vidéo de l'événement est nulle.
+
+Le parcours `downloadEventVideoFileForSharing(...)`, localisé à `0x19cb40`, délègue également à `downloadKvs(...)`, avec un callback distinct.
+
+Les deux parcours partagent donc le même mécanisme de téléchargement et se différencient notamment par le traitement du résultat.
+
+#### 27.2. Construction du nom de fichier
+
+La méthode :
+
+`WyzeMediaPlayerUtils.getEventVideoFilePath(IMediaEventVideo)`
+
+est localisée à `0x11ba78`.
+
+Elle récupère `IMediaEventVideo.getEventId()` et construit le nom :
+
+`wyze_event_<eventId>.mp4`
+
+Le nom de fichier est donc directement déterminé par l'identifiant de l'événement.
+
+#### 27.3. Préparation du téléchargement dans downloadKvs
+
+La méthode :
+
+`WyzeMediaPlayerUtils.downloadKvs(Context, IMediaEventVideo, Function1)`
+
+est localisée à `0x11bd7c`, dans `base-classes11.txt`.
+
+Le parcours observé est le suivant :
+
+1. Construction du nom de fichier avec `getEventVideoFilePath(...)`.
+2. Récupération du dossier de destination avec `IMediaEventVideo.getDownloadFolderPath()`.
+3. Utilisation de la constante `GALLERY_PATH` lorsque le chemin fourni est nul.
+4. Vérification préalable de l'existence du fichier définitif avec `isFileSaved(...)`.
+5. Si le fichier existe déjà, retour de son chemin par le callback, sans nouveau téléchargement.
+6. Sinon, création du chemin temporaire à partir de `WpkFileUtil.getPluginCachePath("camsdk")`, suivi du sous-répertoire `/download/`.
+7. Création du fichier temporaire portant le nom `wyze_event_<eventId>.mp4`.
+8. Récupération de l'URI vidéo par `IMedia.getUri()`.
+9. Récupération des en-têtes HTTP par `getDefaultDownloadHeaders()`.
+10. Construction d'une configuration `com.wyze.eventplayer.download2.Downloader$b`.
+11. Appel de `com.wyze.eventplayer.download2.Downloader.L(Downloader$b)`.
+
+Le constructeur de `Downloader$b` reçoit notamment :
+
+- `Context` ;
+- `Uri` ;
+- `Map` d'en-têtes ;
+- `File` de sortie temporaire ;
+- plusieurs callbacks Kotlin (`Function0`, `Function1` et `Function2`) ;
+- des paramètres entiers supplémentaires.
+
+L'appel au constructeur est visible à `0x11bebe`, et l'appel à `Downloader.L(...)` à `0x11bec8`.
+
+Le contenu exact de la méthode `getDefaultDownloadHeaders()` n'est pas encore établi. Le rapport confirme uniquement qu'elle fournit une Map transmise à la configuration du téléchargement.
+
+#### 27.4. Architecture interne du composant Downloader
+
+Le composant `com.wyze.eventplayer.download2.Downloader` est présent dans `base-classes12.txt`.
+
+**A. Source réseau : Downloader.J()**
+
+La méthode `Downloader.J()` est localisée à `0x12c1c4`.
+
+Elle construit :
+
+- un `OkHttpClient.Builder` ;
+- un délai de lecture de 15 secondes ;
+- un intercepteur `Downloader$e` ;
+- un `OkHttpDataSource.Factory` Media3 construit à partir du client OkHttp.
+
+La source réseau du gestionnaire de téléchargement est donc fondée sur OkHttp via l'intégration Media3 `OkHttpDataSource`.
+
+**B. Initialisation du gestionnaire : Downloader.K(Context)**
+
+La méthode `Downloader.K(Context)` est localisée à `0x12c228`.
+
+Elle initialise notamment :
+
+- un `StandaloneDatabaseProvider` ;
+- un répertoire de cache ;
+- un `SimpleCache` avec `NoOpCacheEvictor` ;
+- un `DownloadManager` Media3 ;
+- une configuration `Requirements(0)` ;
+- une limite d'un téléchargement parallèle ;
+- une valeur de trois pour `setMinRetryCount(...)` ;
+- un listener `Downloader$downloadManager$2$1`.
+
+Le `DownloadManager` est conservé dans le champ statique `Downloader.b`.
+
+**C. Répertoire interne : Downloader.S(Context)**
+
+La méthode `Downloader.S(Context)`, localisée à `0x12c644`, détermine le répertoire interne du gestionnaire.
+
+Elle utilise `Context.getExternalFilesDir(null)` et, si nécessaire, `Context.getFilesDir()`, puis ajoute le sous-répertoire :
+
+`downloader`
+
+Ce répertoire correspond au stockage interne du gestionnaire Media3. Il ne doit pas être confondu avec le fichier temporaire créé par `downloadKvs` dans le cache du plugin `camsdk`.
+
+**D. Préparation Media3**
+
+La classe interne `Downloader$downloadVideo$2` possède une méthode `onPrepared(DownloadHelper, boolean)`, localisée à `0x12bdd4`.
+
+Cette référence confirme que le cycle de préparation `DownloadHelper` intervient dans l'architecture de téléchargement du composant `Downloader`.
+
+**E. Contrôle des téléchargements concurrents**
+
+Dans le code du gestionnaire, autour de `0x12d22e–0x12d2d0`, le composant consulte `DownloadManager.getCurrentDownloads()`.
+
+Si la liste n'est pas vide, le lancement est refusé avec le message :
+
+`Previous file is still being downloaded`
+
+Une `IOException` est alors transmise par le callback d'erreur.
+
+Le gestionnaire consulte également `DownloadManager.getNotMetRequirements()` et transmet un résultat d'erreur lorsque des conditions requises ne sont pas satisfaites.
+
+Le comportement observé est donc conçu autour d'un téléchargement à la fois.
+
+#### 27.5. Finalisation et insertion dans la galerie
+
+La coroutine :
+
+`WyzeMediaPlayerUtils$downloadKvs$config$2$1.invokeSuspend(...)`
+
+est localisée à `0x11b6a4`, dans `base-classes11.txt`.
+
+Après le traitement du téléchargement, elle :
+
+1. récupère le fichier temporaire ;
+2. récupère le chemin relatif avec `WyzeMediaPlayerUtils.getSavedRelativePath(rootPath)` ;
+3. appelle `WpkFileUtil.insertVideoToGalley(tempVideo, relativePath)` ;
+4. vérifie si le fichier temporaire existe encore ;
+5. tente de supprimer ce fichier temporaire.
+
+L'appel à `insertVideoToGalley(...)` est visible à `0x11b6dc`. La suppression conditionnelle est visible à `0x11b6f6`.
+
+Le corps de `WpkFileUtil.insertVideoToGalley(...)` n'est pas disponible dans le rapport actuel. Il n'est donc pas encore possible de déterminer si cette fonction copie le fichier, le déplace ou utilise un mécanisme Android de type MediaStore.
+
+#### 27.6. Chemin de destination fourni par LiveCameraLayout
+
+La méthode :
+
+`LiveCameraLayout.getRecordingFolderPath()`
+
+est localisée à `0x209e70`, dans `base-classes11.txt`.
+
+Elle récupère `CameraData` par `AbstractCameraLayout.getCameraData()`, puis appelle :
+
+`ddo.g(CameraData): File`
+
+Enfin, elle retourne `File.getPath()`.
+
+Les implémentations de `IMediaEventVideo.getDownloadFolderPath()` observées dans les classes internes de `LiveCameraLayout` délèguent à `getRecordingFolderPath()`.
+
+Le chemin de destination est donc associé aux données de la caméra. Le corps de `ddo.g(CameraData)` n'est pas encore analysé et la destination exacte reste à déterminer.
+
+#### 27.7. Conséquences pour l'archivage NAS
+
+Cette analyse établit une chaîne applicative importante :
+
+`IMedia.getUri()` + `getDefaultDownloadHeaders()`
+→ `Downloader$b`
+→ `Downloader.L(...)`
+→ gestionnaire Media3 / source OkHttp
+→ fichier temporaire MP4
+→ insertion dans la galerie Android
+→ suppression du temporaire s'il existe encore.
+
+Pour l'archivage NAS, les éléments les plus importants ne sont pas nécessairement les opérations Android de galerie ou de rangement final. Le point essentiel est de reproduire correctement la récupération de l'URI vidéo et les en-têtes associés, puis de télécharger le contenu vers un fichier contrôlé sur le NAS.
+
+Le rapport démontre que l'application transmet bien une URI et une Map d'en-têtes au composant Downloader. Il ne démontre pas encore le contenu exact de ces en-têtes ni le contrat complet de la configuration `Downloader$b`.
+
+Il ne faut donc pas considérer cette analyse comme la preuve qu'une requête HTTP directe sans en-têtes particuliers suffira à récupérer les vidéos.
+
+#### 27.8. Éléments restant à extraire
+
+Les investigations prioritaires sont désormais :
+
+1. **`getDefaultDownloadHeaders()`** : récupérer son corps complet et identifier les en-têtes réellement transmis au téléchargement.
+2. **`Downloader.L(Downloader$b)`** : récupérer son corps complet et suivre la transformation de l'URI, de la Map d'en-têtes et du fichier de sortie vers la demande Media3.
+3. **`Downloader$b`** : récupérer les champs, le constructeur et les getters afin d'établir le contrat exact de configuration.
+4. **`WpkFileUtil.insertVideoToGalley(File, String)`** : déterminer le comportement réel de l'insertion et les opérations sur le fichier.
+5. **`getSavedRelativePath(String)`** : déterminer la transformation du chemin racine en chemin relatif.
+6. **`ddo.g(CameraData)`** : identifier le chemin de destination associé à la caméra.
+7. **Raccord avec Replay KVS v4** : vérifier que l'URI fournie par le modèle `IMedia` correspond bien à l'URL exploitable obtenue par le parcours Replay v4 déjà étudié.
+
+#### 27.9. Conclusion provisoire
+
+Le téléchargement explicite d'une vidéo d'événement KVS est désormais identifié jusqu'au gestionnaire Media3 et à la phase de finalisation du fichier.
+
+Il ne s'agit pas simplement d'un préchargement du lecteur : `downloadKvs(...)` construit une configuration spécifique contenant l'URI, les en-têtes, le fichier de sortie et les callbacks.
+
+En revanche, le moteur de téléchargement repose bien sur Media3, avec un `DownloadManager`, une source OkHttp et une configuration de téléchargement dédiée.
+
+**Résultat :** le point de raccord entre l'URI vidéo et le fichier MP4 local est identifié. Le contenu exact des en-têtes, le contrat complet de `Downloader$b` et le comportement de l'insertion dans la galerie restent à établir avant de pouvoir reproduire ce mécanisme de manière fiable sur SERVOR.
+
+**Références DEX :**
+
+- `base-classes11.txt` :
+  - `KvsViewModel.downloadEventVideoFile` : `0x19cacc–0x19cb16`.
+  - `WyzeMediaPlayerUtils.downloadKvs` : `0x11bd7c–0x11bece`.
+  - `WyzeMediaPlayerUtils.getEventVideoFilePath` : `0x11ba78–0x11babc`.
+  - `WyzeMediaPlayerUtils$downloadKvs$config$2$1.invokeSuspend` : `0x11b6a4–0x11b734`.
+  - `LiveCameraLayout.getRecordingFolderPath` : `0x209e70–0x209e9c`.
+- `base-classes12.txt` :
+  - `Downloader$downloadVideo$2.onPrepared` : `0x12bdd4`.
+  - `Downloader.J` : `0x12c1c4–0x12c20e`.
+  - `Downloader.K` : `0x12c228–0x12c314`.
+  - `Downloader.S` : `0x12c644–0x12c678`.
+  - Contrôle des téléchargements en cours et des conditions requises : autour de `0x12d22e–0x12d2d0`.
