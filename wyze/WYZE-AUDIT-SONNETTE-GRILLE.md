@@ -6371,4 +6371,283 @@ Le code :
 
 1. lit `Message.arg1` ;
 2. copie cette valeur dans `CloudCallBack.index` ;
-3. récupère le champ
+3. récupère le champ `handler`, de type `ControlHandler` ;
+4. transmet le traitement du message à ce gestionnaire.
+
+`CloudCallBack.index` joue donc un rôle d'identifiant de routage de la réponse vers le mécanisme de traitement des callbacks. Il ne constitue ni une URL, ni un paramètre de génération d'URL.
+
+### 28.6. Conclusion et limites
+
+Les trois appels à `CloudCallBack.returnMsg(...)` identifiés dans `base-classes31.txt` correspondent à trois situations du transport HTTP historique :
+
+- fin normale d'une tâche HTTP asynchrone ;
+- réponse issue du cache mémoire ;
+- détection d'une requête déjà en cours.
+
+Ils ne constituent pas trois points d'entrée indépendants vers le réseau.
+
+Cette analyse permet de comprendre le retour des réponses dans le mécanisme historique `HLApi/HttpModel`. Elle ne démontre pas que ce transport intervient dans le parcours Replay KVS v4 de la sonnette `GW_BE1`.
+
+Aucune de ces méthodes ne permet d'identifier la construction de l'URL vidéo recherchée.
+
+**Références DEX :**
+- `base-classes31.txt`, `CloudCallBack.returnMsg(Context, Message)` : autour de `0x3f9078`.
+- `base-classes31.txt`, `HttpModel$HttpsRequestWorkerTask.onPostExecute(Message)` : autour de `0x402dfa`.
+- `base-classes31.txt`, chemins cache et requête répétée dans `HttpModel` : autour de `0x403088` et `0x4037be`.
+
+## 29. Remontée de la provenance de l'URI et de videoUrl — 12 décembre 2026
+
+### 29.1. En-têtes réellement transmis par downloadKvs
+
+L'analyse du corps de :
+
+`WyzeMediaPlayerUtils.getDefaultDownloadHeaders()`
+
+dans `base-classes11.txt`, autour des lignes 129764–129780 et de l'offset `0x11bb28`, établit que cette méthode construit une Map contenant un seul en-tête :
+
+| Nom | Valeur |
+|---|---|
+| `Wyze-Authorization` | `Center.access_token` |
+
+Le code récupère directement le champ statique `Lcom/wyze/platformkit/Center;.access_token`.
+
+Il ne construit pas un en-tête `Authorization: Bearer ...`.
+
+Cette Map est transmise par `WyzeMediaPlayerUtils.downloadKvs(...)` au constructeur de `Downloader$b`.
+
+### 29.2. Transmission effective des en-têtes par Downloader
+
+La classe `com.wyze.eventplayer.download2.Downloader` est déclarée dans `base-classes14.txt`, autour de la ligne 470291.
+
+La méthode `Downloader.L(Downloader$b)`, autour de la ligne 472684 et à l'offset `0x12d178`, reçoit la configuration de téléchargement.
+
+Elle récupère notamment :
+
+- l'URI avec `Downloader$b.k()` ;
+- la Map d'en-têtes avec `Downloader$b.b()` ;
+- le fichier de sortie avec `Downloader$b.i()` ;
+- la rotation avec `Downloader$b.j()`.
+
+Le corps de la méthode vérifie ensuite l'état du gestionnaire de téléchargement Media3. Il refuse notamment de démarrer un nouveau téléchargement si un téléchargement précédent est encore actif et traite les contraintes non satisfaites.
+
+Lorsque le lancement est possible, la méthode :
+
+1. crée le répertoire parent du fichier de sortie si nécessaire ;
+2. récupère la Map d'en-têtes ;
+3. stocke cette Map dans le champ statique `Downloader.i` ;
+4. obtient la `DataSource.Factory` par `Downloader.J()` ;
+5. construit un `MediaItem` à partir de l'URI reçue ;
+6. crée un `DownloadHelper.Factory` avec la source de données et la configuration de rendu ;
+7. prépare le téléchargement avec `DownloadHelper.prepare()` ;
+8. installe les callbacks de suivi et de traitement du téléchargement.
+
+La Map n'est donc pas seulement transportée dans `Downloader$b` : elle est stockée par `Downloader` pour être utilisée par l'intercepteur réseau.
+
+### 29.3. Ajout des en-têtes à la requête OkHttp
+
+La méthode `Downloader.J()` construit un client `OkHttpClient` et lui ajoute un intercepteur `Downloader$e`.
+
+Cet intercepteur :
+
+1. récupère la requête avec `Interceptor.Chain.request()` ;
+2. construit une nouvelle requête ;
+3. récupère la Map par `Downloader.A()` ;
+4. parcourt ses entrées ;
+5. ajoute chaque paire clé/valeur avec `Request.Builder.addHeader(...)` ;
+6. transmet la requête avec `Interceptor.Chain.proceed(...)`.
+
+`Downloader.A()` retourne le champ statique `Downloader.i`.
+
+Le client est ensuite utilisé par `OkHttpDataSource.Factory`, qui fournit la source réseau à Media3.
+
+**Conséquence :** pour le téléchargement KVS étudié, l'en-tête `Wyze-Authorization` contenant `Center.access_token` est effectivement ajouté aux requêtes HTTP effectuées par cette source réseau.
+
+Cela établit le mécanisme d'authentification utilisé par le téléchargement applicatif. Cela ne démontre pas encore que toute URL vidéo obtenue par un autre parcours accepte exactement le même en-tête.
+
+### 29.4. Ce que le téléchargement applicatif reçoit réellement
+
+Le parcours de téléchargement ne construit pas lui-même l'URL vidéo.
+
+`KvsViewModel.downloadEventVideoFile(...)` récupère l'URI avec `IMedia.getUri()`, vérifie qu'elle n'est pas nulle, puis transmet l'objet vidéo à `WyzeMediaPlayerUtils.downloadKvs(...)`.
+
+`downloadKvs(...)` récupère à nouveau cette URI et la transmet à `Downloader$b`.
+
+Le composant `Downloader` utilise ensuite cette URI pour construire le `MediaItem`.
+
+La chaîne est donc :
+
+`IMedia.getUri()`
+→ `KvsViewModel.downloadEventVideoFile(...)`
+→ `WyzeMediaPlayerUtils.downloadKvs(...)`
+→ `Downloader$b`
+→ `Downloader.L(...)`
+→ `MediaItem` / Media3
+→ source OkHttp avec les en-têtes.
+
+Le point encore inconnu est la provenance de l'URI fournie par l'objet `IMedia`.
+
+### 29.5. Adaptateurs IMediaEventVideo et origine possible de l'URI
+
+L'interface `IMediaEventVideo` hérite de `IMedia`. Elle ajoute notamment `getDownloadFolderPath()` et `getEventId()`. La méthode `getUri()` provient de `IMedia`.
+
+Plusieurs classes anonymes de `LiveCameraLayout` implémentent cette interface.
+
+Les classes utilisées pour le téléchargement et le partage, notamment :
+
+- `LiveCameraLayout$downloadEvent$2$1` ;
+- `LiveCameraLayout$downloadEvent$4$1` ;
+- `LiveCameraLayout$shareEvent$2$1` ;
+- `LiveCameraLayout$shareEvent$4$1` ;
+
+reçoivent un objet `IMedia` dans leur constructeur et recopient son URI dans leur propre champ.
+
+Un autre adaptateur, `LiveCameraLayout$getVideoPlayBackConfig$1$1`, reçoit un `IEvent` et récupère l'URI par :
+
+`IEvent.getVideoUri()`.
+
+Cet adaptateur constitue une piste directe vers le modèle d'événement utilisé pour la lecture. Il ne construit toutefois pas l'URI : il la récupère depuis `IEvent`.
+
+### 29.6. Construction de EventListItem à partir de WyzeEventData
+
+Dans `base-classes11.txt`, la méthode :
+
+`EventPagingSourceKt.prepareForUi(List)`
+
+parcourt une liste de `WyzeEventData`.
+
+Pour chaque événement, elle appelle :
+
+`EventPagingSourceKt.getVideoUrl(WyzeEventData)`.
+
+La chaîne retournée est convertie en URI avec `Uri.parse(...)`, puis transmise au constructeur de `EventListItem`.
+
+Le champ `EventListItem.videoUri` est donc alimenté à partir du résultat de `getVideoUrl(...)`. Le getter `EventListItem.getVideoUri()` ne fait que retourner ce champ.
+
+### 29.7. Limite importante de EventPagingSourceKt.getVideoUrl
+
+La méthode `EventPagingSourceKt.getVideoUrl(WyzeEventData)`, à l'offset `0x19438c`, ne construit pas d'URL.
+
+Elle :
+
+1. récupère `WyzeEventData.getFileList()` ;
+2. parcourt les éléments `WyzeEventFileData` ;
+3. ignore les éléments identifiés comme images par `isPic(...)` ;
+4. vérifie `EventPagingSourceKt.isS3(WyzeEventData)` ;
+5. si cette condition est vraie, récupère `WyzeEventFileData.getUrl()` ;
+6. retourne cette chaîne, ou une chaîne vide si l'URL est nulle ou si aucun élément vidéo correspondant n'est trouvé.
+
+`isS3(WyzeEventData)` vérifie la valeur de :
+
+`WyzeEventData.getEventResources().getResourceType()`
+
+et la compare exactement à `"s3"`.
+
+Cette condition est importante : la méthode décrite ici sélectionne une URL de fichier lorsque la ressource de l'événement est de type `s3`.
+
+Pour un événement dont `resourceType` vaut `"kvs"`, cette méthode ne constitue donc pas la preuve d'une récupération de l'URL de replay KVS v4.
+
+Il faut distinguer l'URL d'un fichier S3 déjà présent dans `fileList` de l'URI exploitable par le parcours de lecture KVS.
+
+### 29.8. Conversion de WpkEventData vers WyzeEventFileData
+
+Dans `base-classes14.txt`, la méthode :
+
+`com.wyze.event.widget.WyzeEventHelp.changeEventBean(WpkEventData):EventBean`
+
+est localisée autour de l'offset `0x12013c`.
+
+Elle construit un `WyzeEventResourceData` à partir des propriétés de `WpkEventData`, notamment :
+
+- `start_time` vers `beginTime` ;
+- `end_time` vers `endTime` ;
+- `isKvs()` pour déterminer si `resourceType` doit recevoir la valeur `"kvs"`.
+
+La méthode récupère ensuite `WpkEventData.getVideoUrl()`.
+
+Si la chaîne n'est pas vide, elle crée un `WyzeEventFileData`, lui affecte `type = 2` et copie la chaîne dans son champ `url` avec `setUrl(...)`.
+
+Elle effectue une opération comparable pour `getPicUrl()`, avec `type = 1`.
+
+Enfin, elle affecte la liste obtenue à `EventBean`.
+
+**Conclusion :** cette conversion ne génère pas l'URL vidéo. Elle copie une URL déjà présente dans `WpkEventData` vers un objet `WyzeEventFileData`.
+
+Ce chemin doit être distingué du parcours `WyzeEventData` utilisé par `EventPagingSourceKt.prepareForUi`. La correspondance exacte entre ces modèles et le flux KVS v4 reste à établir.
+
+### 29.9. WpkEventData.setVideoUrl : les écritures du champ ne génèrent pas l'URL
+
+La déclaration de `WpkEventData` et le corps de `setVideoUrl(String)` ont été examinés dans `base-classes3.txt`.
+
+La méthode `setVideoUrl(String)`, à l'offset `0x2faf20`, se limite à écrire le paramètre reçu dans le champ `videoUrl` à l'offset `0x2faf30`.
+
+Les autres écritures identifiées dans cette classe correspondent à :
+
+- l'initialisation du champ à une chaîne vide dans le constructeur sans argument ;
+- la restauration du champ par `Parcel.readString()` dans le constructeur recevant un `Parcel`.
+
+Aucun de ces emplacements ne construit ou ne transforme une URL.
+
+La recherche globale des appels à `WpkEventData.setVideoUrl(String)` a ensuite identifié plusieurs sites d'appel dans les rapports DEX.
+
+### 29.10. Sites d'appel de setVideoUrl à examiner
+
+La recherche effectuée avec :
+
+`grep -n -H -F 'WpkEventData;.setVideoUrl:'`
+
+dans l'ensemble des fichiers `base-classes*.txt` a retourné notamment les références suivantes :
+
+**base-classes14.txt**
+- ligne 341318, offset `0x10f61c` ;
+- ligne 341720, offset `0x10f828` ;
+- ligne 342122, offset `0x10fa34` ;
+- ligne 342524, offset `0x10fc40` ;
+- ligne 343903, offset `0x110306` ;
+- ligne 344258, offset `0x1104d2` ;
+- ligne 399505, offset `0x120d7c`.
+
+**base-classes16.txt**
+- ligne 251999, offset `0x170bac` ;
+- ligne 253992, offset `0x1714c4` ;
+- ligne 632464, offset `0x1e2c12` ;
+- ligne 632865, offset `0x1e2d68` ;
+- ligne 635152, offset `0x1e2fea` ;
+- ligne 635626, offset `0x1e3b5a` ;
+- ligne 1205115, offset `0x2713dc` ;
+- ligne 1383645, offset `0x12f6d2` ;
+- ligne 1385900, offset `0x12f9e2` ;
+- ligne 1386944, offset `0x12ff58`.
+
+**base-classes19.txt**
+
+Plusieurs autres appels sont présents, notamment entre les lignes 661494 et 686392.
+
+Ces références sont des appels au setter : elles transmettent une chaîne à `WpkEventData.setVideoUrl(String)`. Elles ne suffisent pas à déterminer l'origine de cette chaîne.
+
+Les méthodes englobantes et l'origine des registres transmis au setter n'ont pas encore été examinées.
+
+### 29.11. État de preuve et prochaine investigation
+
+**Établi :**
+- le téléchargement KVS applicatif utilise `Wyze-Authorization` avec `Center.access_token` ;
+- l'intercepteur OkHttp ajoute effectivement les en-têtes transmis à la Map ;
+- `Downloader` reçoit une URI déjà fournie par l'objet média ;
+- `EventListItem` peut obtenir une URI depuis `EventPagingSourceKt.getVideoUrl(...)` ;
+- cette méthode sélectionne une URL de fichier uniquement pour les événements dont `resourceType` vaut `"s3"` ;
+- `WyzeEventHelp.changeEventBean(...)` copie `WpkEventData.videoUrl` vers `WyzeEventFileData.url` sans générer l'URL ;
+- `WpkEventData.setVideoUrl(String)` est un simple setter ;
+- plusieurs appelants de ce setter existent dans les DEX 14, 16 et 19.
+
+**Non établi :**
+- l'origine de la chaîne passée à `setVideoUrl` ;
+- la méthode qui alimente `WpkEventData.videoUrl` dans le parcours concerné ;
+- le lien exact entre les appels identifiés et le flux d'événements de `GW_BE1` ;
+- le mécanisme qui fournit l'URI à `IEvent.getVideoUri()` dans le parcours KVS ;
+- la correspondance entre cette URI et le résultat de Replay KVS v4 ;
+- la possibilité de télécharger une vidéo de la sonnette sur SERVOR.
+
+**Prochaine étape :** examiner le premier appel à `WpkEventData.setVideoUrl(String)` dans `base-classes14.txt`, à la ligne 341318 et à l'offset `0x10f61c`. Identifier sa méthode englobante, puis suivre la valeur du registre `v3` transmis au setter jusqu'à sa source.
+
+Il faudra procéder appel par appel et distinguer les parseurs de réponses réseau des conversions de modèles et des éventuelles constructions locales d'URL.
+
+Aucune modification de production ni aucun téléchargement vidéo n'a été réalisé dans le cadre de cette analyse.
