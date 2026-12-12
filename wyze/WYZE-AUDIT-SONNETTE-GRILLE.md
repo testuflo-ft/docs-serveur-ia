@@ -6290,3 +6290,85 @@ Le point de bascule reste donc l’obtention d’un couple **URI + en-têtes val
 - la correspondance exacte entre `WpkFileUtil.insertVideoToGalley` et l’implémentation MediaStore de `GmMediaHelper`.
 
 **Prochaine priorité d’analyse :** retrouver les corps de `getDefaultDownloadHeaders()` et de `Downloader.L()`, puis suivre les getters de `Downloader$b` jusqu’à la construction de la requête Media3. C’est la dernière grande pièce applicative avant de pouvoir définir proprement un test HTTP autonome côté NAS.
+
+## 28. Analyse complémentaire du transport HTTP historique HLApi — CloudCallBack.returnMsg — 12 décembre 2026
+
+### 28.1. Objet de l'investigation
+
+L'objectif de cette recherche était de remonter depuis `CloudCallBack.returnMsg(Context, Message)` vers les méthodes qui transmettent les réponses au gestionnaire de callbacks.
+
+La recherche a porté sur les références à :
+
+`Lcom/HLApi/CloudAPI/CloudCallBack;.returnMsg:(Landroid/content/Context;Landroid/os/Message;)V`
+
+dans les rapports DEX `base-classes*.txt`.
+
+Trois appels ont été identifiés dans `base-classes31.txt`.
+
+### 28.2. Premier appel : fin de la tâche HTTP asynchrone
+
+Le premier appel se trouve dans :
+
+`HttpModel$HttpsRequestWorkerTask.onPostExecute(Message)`
+
+Offset DEX : `0x402dfa`.
+
+Après l'exécution de la tâche asynchrone, le code :
+
+1. récupère l'instance de `CloudCallBack` dans le champ `httpCallBack` ;
+2. récupère le `Context` à partir d'une `WeakReference` ;
+3. appelle `CloudCallBack.returnMsg(Context, Message)`.
+
+Cet appel correspond au chemin normal de transmission du résultat après l'exécution de la tâche HTTP.
+
+Il ne constitue pas le point de construction de la requête ni celui de création de l'URL.
+
+### 28.3. Deuxième appel : réponse provenant du cache mémoire
+
+Un deuxième appel apparaît à l'offset `0x403088`, dans une méthode de `HttpModel`.
+
+Le code examine notamment :
+
+`HttpModel.getMessageFromMemoryCache(String)`
+
+Lorsqu'un message est disponible dans le cache, il :
+
+- construit un nouvel objet `Message` ;
+- renseigne `what` avec la valeur 102 ;
+- copie l'identifiant de requête dans `arg1` ;
+- renseigne `arg2` avec la valeur 20001 ;
+- récupère le `Context` ;
+- appelle `CloudCallBack.returnMsg(...)`.
+
+Il s'agit donc d'un chemin de retour anticipé utilisant une réponse conservée en mémoire, et non d'un nouvel appel réseau.
+
+### 28.4. Troisième appel : détection d'une requête déjà en cours
+
+Le troisième appel se trouve à l'offset `0x4037be`, dans la même méthode de `HttpModel` que le chemin précédent.
+
+Le code vérifie la présence d'une tâche dans `taskCollection`.
+
+Lorsqu'une tâche correspondant à l'identifiant de requête existe déjà, il :
+
+- construit un objet `Message` ;
+- renseigne `what` avec la valeur 102 ;
+- place l'identifiant de requête dans `arg1` ;
+- renseigne `arg2` avec la valeur 20001 ;
+- transmet le message à `CloudCallBack.returnMsg(...)` ;
+- journalise le message `request: repeat!!!!!!`.
+
+Ce chemin correspond à la détection d'une requête répétée ou déjà en cours. Il ne démontre pas qu'une seconde requête réseau est effectivement exécutée.
+
+### 28.5. Rôle de CloudCallBack.returnMsg()
+
+Le corps de :
+
+`CloudCallBack.returnMsg(Context, Message)`
+
+est localisé dans `base-classes31.txt` autour de l'offset `0x3f9078`.
+
+Le code :
+
+1. lit `Message.arg1` ;
+2. copie cette valeur dans `CloudCallBack.index` ;
+3. récupère le champ
