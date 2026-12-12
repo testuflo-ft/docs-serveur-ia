@@ -6189,3 +6189,104 @@ En revanche, le moteur de téléchargement repose bien sur Media3, avec un `Down
   - `Downloader.K` : `0x12c228–0x12c314`.
   - `Downloader.S` : `0x12c644–0x12c678`.
   - Contrôle des téléchargements en cours et des conditions requises : autour de `0x12d22e–0x12d2d0`.
+ 
+    ### 27.10. Après téléchargement : publication dans la Galerie Android
+
+Le coroutine `WyzeMediaPlayerUtils$downloadKvs$config$2$1.invokeSuspend` (`0x11b6a4`) exécute, après la phase de téléchargement :
+
+1. récupère le chemin relatif à partir de `$rootPath` avec `getSavedRelativePath(rootPath)` ;
+2. appelle `WpkFileUtil.insertVideoToGalley(tempVideo, relativePath)` (`0x11b6dc`) ;
+3. vérifie si le fichier temporaire existe encore ;
+4. tente de le supprimer (`0x11b6f6`).
+
+**Conséquence pour l’architecture NAS :** la publication dans la Galerie est postérieure à la récupération du fichier. Le NAS n’a pas besoin de reproduire cette étape Android. Il doit conserver le fichier vidéo obtenu, avec son nom et ses métadonnées d’événement.
+
+Attention : le corps de `getSavedRelativePath(String)` et celui de `WpkFileUtil.insertVideoToGalley(File,String)` ne sont pas établis par les extraits actuellement disponibles.
+
+### 27.11. Confirmation du rôle de MediaStore dans le SDK
+
+Un autre chemin du SDK, dans `com.gwell.common.utils.GmMediaHelper`, montre explicitement une publication de vidéo dans la Galerie Android :
+
+- création d’une entrée via `ContentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, ContentValues)` ;
+- ouverture du flux de sortie avec `ContentResolver.openOutputStream(uri, "rw")` ;
+- lecture du fichier source avec `FileInputStream` ;
+- copie par blocs de 4096 octets vers le flux de sortie ;
+- vidage et fermeture du flux.
+
+Le code renseigne notamment le type MIME `video/mp4` et utilise un champ `relative_path` construit avec le sous-chemin `/wyze/`.
+
+Le SDK contient donc bien une mécanique de copie vers MediaStore. En revanche, le lien d’appel exact entre cette implémentation `GmMediaHelper` et `WpkFileUtil.insertVideoToGalley` reste à démontrer : il ne faut pas les considérer comme une seule méthode sans retrouver le corps du wrapper.
+
+Cette mécanique confirme que la Galerie est une destination Android, distincte du stockage d’archives sur le NAS.
+
+### 27.12. Le dossier de destination fourni par LiveCameraLayout
+
+La méthode `LiveCameraLayout.getRecordingFolderPath()` (`0x209e70`) est très courte :
+
+- récupère `AbstractCameraLayout.getCameraData()` ;
+- transmet cet objet à `ddo.g(CameraData)` ;
+- récupère le `File` retourné et renvoie son `getPath()`.
+
+Le chemin de destination utilisé par les objets `IMediaEventVideo` est donc construit à partir des données de la caméra dans le contexte de l’application Android. Il ne s’agit pas, dans les extraits examinés, d’un chemin NAS ou d’une destination distante.
+
+Le corps de `ddo.g(CameraData)` n’est pas encore établi. On ne peut donc pas affirmer quel répertoire Android précis est utilisé ni comment il est organisé par caméra.
+
+### 27.13. Contrat de téléchargement : éléments établis et éléments manquants
+
+Dans `WyzeMediaPlayerUtils.downloadKvs()` (`0x11bd7c`), le code :
+
+- obtient le nom du fichier par `getEventVideoFilePath(eventVideo)` ;
+- récupère `IMediaEventVideo.getDownloadFolderPath()` et utilise `GALLERY_PATH` si cette valeur est absente ;
+- vérifie si le fichier existe déjà dans ce répertoire ;
+- construit un répertoire temporaire sous `getPluginCachePath("camsdk") + "/download/"` ;
+- récupère l’URI avec `IMedia.getUri()` ;
+- récupère une map d’en-têtes avec `getDefaultDownloadHeaders()` ;
+- construit `Downloader$b` avec le contexte Android, l’URI, la map d’en-têtes, le fichier temporaire et les callbacks ;
+- transmet cet objet à `Downloader.L()` (`0x11bec8`).
+
+La signature du constructeur de `Downloader$b` confirme les types des paramètres : `Context`, `Uri`, `Map`, `File`, puis plusieurs paramètres de callbacks.
+
+Le composant `Downloader` utilise par ailleurs les classes Media3 `DownloadManager` et `DownloadHelper`. La méthode `Downloader$downloadVideo$2.onPrepared(DownloadHelper, boolean)` (`0x12bdd4`) constitue une preuve directe de l’utilisation de `DownloadHelper` dans ce composant.
+
+**Les deux informations décisives restent à extraire :**
+
+1. le contenu exact de `getDefaultDownloadHeaders()` : noms des en-têtes ajoutés, origine des valeurs et éventuelle dépendance à une session ;
+2. le corps de `Downloader.L(Downloader$b)` et les méthodes appelées ensuite : construction de la requête, transmission de l’URI et des en-têtes, traitement des erreurs et destination finale.
+
+Sans ces éléments, il serait prématuré de reproduire la requête HTTP sur le NAS.
+
+### 27.14. Conséquence pour la stratégie de récupération sur SERVOR
+
+Le parcours applicatif observé permet maintenant de séparer les responsabilités :
+
+| Élément | Rôle établi | Équivalent nécessaire côté NAS |
+|---|---|---|
+| `IMedia.getUri()` | Fournit l’URI du média | Oui : obtenir l’URI exploitable |
+| `getDefaultDownloadHeaders()` | Fournit une map d’en-têtes HTTP | Oui : reproduire les en-têtes nécessaires |
+| `Downloader$b` | Transporte URI, en-têtes, fichier temporaire et callbacks | Non : objet Android à remplacer |
+| `Downloader` / Media3 | Gère le téléchargement applicatif | Non : un client HTTP côté NAS peut remplir ce rôle |
+| `insertVideoToGalley` | Publie le fichier dans la Galerie Android | Non |
+| Suppression du fichier temporaire | Nettoyage après publication | À remplacer par archivage durable, jamais par suppression du seul exemplaire |
+
+Le point de bascule reste donc l’obtention d’un couple **URI + en-têtes valides** pour un événement KVS donné. Une fois ce couple obtenu et validé, le téléchargement vers un fichier temporaire puis le déplacement atomique vers `Wyze-Archive` constitue une voie d’implémentation indépendante de la Galerie Android.
+
+### 27.15. État de preuve et travaux restant à faire
+
+**Établi statiquement :**
+- l’existence d’un parcours de téléchargement distinct du simple affichage vidéo ;
+- la récupération de l’URI depuis `IMedia` ;
+- la récupération d’une map d’en-têtes dédiée ;
+- le passage de ces données à `Downloader$b` ;
+- l’usage de Media3 dans le composant de téléchargement ;
+- le traitement post-téléchargement par le mécanisme de Galerie Android ;
+- la suppression du fichier temporaire après cette publication.
+
+**Non établi à ce stade :**
+- le contenu de `getDefaultDownloadHeaders()` ;
+- le comportement complet de `Downloader.L()` ;
+- la nature exacte de l’URI retournée par `IMedia.getUri()` dans le cas des événements KVS de la sonnette `GW_BE1` ;
+- la durée de validité de cette URI ;
+- les éventuelles contraintes de session, de signature ou d’en-têtes propres au serveur vidéo ;
+- la correspondance exacte entre `WpkFileUtil.insertVideoToGalley` et l’implémentation MediaStore de `GmMediaHelper`.
+
+**Prochaine priorité d’analyse :** retrouver les corps de `getDefaultDownloadHeaders()` et de `Downloader.L()`, puis suivre les getters de `Downloader$b` jusqu’à la construction de la requête Media3. C’est la dernière grande pièce applicative avant de pouvoir définir proprement un test HTTP autonome côté NAS.
