@@ -6273,23 +6273,22 @@ Le point de bascule reste donc l’obtention d’un couple **URI + en-têtes val
 ### 27.15. État de preuve et travaux restant à faire
 
 **Établi statiquement :**
-- l’existence d’un parcours de téléchargement distinct du simple affichage vidéo ;
-- la récupération de l’URI depuis `IMedia` ;
-- la récupération d’une map d’en-têtes dédiée ;
-- le passage de ces données à `Downloader$b` ;
-- l’usage de Media3 dans le composant de téléchargement ;
-- le traitement post-téléchargement par le mécanisme de Galerie Android ;
-- la suppression du fichier temporaire après cette publication.
+- l'existence du parcours de téléchargement KVS ;
+- la récupération de l'URI depuis `IMedia.getUri()` ;
+- l'en-tête `Wyze-Authorization` alimenté par `Center.access_token` ;
+- le stockage de la Map d'en-têtes dans `Downloader` ;
+- son ajout effectif aux requêtes OkHttp par `Downloader$e` ;
+- la transmission de l'URI à Media3 via `MediaItem` et `DownloadHelper` ;
+- le traitement post-téléchargement par le mécanisme de Galerie Android.
 
 **Non établi à ce stade :**
-- le contenu de `getDefaultDownloadHeaders()` ;
-- le comportement complet de `Downloader.L()` ;
-- la nature exacte de l’URI retournée par `IMedia.getUri()` dans le cas des événements KVS de la sonnette `GW_BE1` ;
+- la provenance de l'URI vidéo fournie par `IMedia.getUri()` dans le cas précis des événements KVS de `GW_BE1` ;
+- le lien exact entre cette URI et le résultat de Replay KVS v4 ;
 - la durée de validité de cette URI ;
-- les éventuelles contraintes de session, de signature ou d’en-têtes propres au serveur vidéo ;
-- la correspondance exacte entre `WpkFileUtil.insertVideoToGalley` et l’implémentation MediaStore de `GmMediaHelper`.
+- les éventuelles contraintes supplémentaires de session ou de signature du serveur vidéo ;
+- la possibilité de reproduire le téléchargement de bout en bout depuis SERVOR.
 
-**Prochaine priorité d’analyse :** retrouver les corps de `getDefaultDownloadHeaders()` et de `Downloader.L()`, puis suivre les getters de `Downloader$b` jusqu’à la construction de la requête Media3. C’est la dernière grande pièce applicative avant de pouvoir définir proprement un test HTTP autonome côté NAS.
+**Prochaine priorité :** remonter à la source de l'URI vidéo, puis valider une requête de téléchargement indépendante de l'application Android.
 
 ## 28. Analyse complémentaire du transport HTTP historique HLApi — CloudCallBack.returnMsg — 12 décembre 2026
 
