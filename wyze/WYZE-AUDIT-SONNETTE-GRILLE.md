@@ -6889,3 +6889,246 @@ La mission suivante devra reprendre les travaux du §29.11 et se concentrer sur 
 L'investigation ne sera considérée comme achevée que lorsque la provenance de l'URL vidéo aura été reconstituée à partir des éléments DEX, que les parcours KVS et Gwell auront été distingués, et qu'un rapport documentera précisément les éléments établis, les hypothèses restantes et les conditions nécessaires à une récupération reproductible des vidéos sur SERVOR.
 
 À ce stade, le démarrage de Claude Code avec Gemma 4 est obtenu, mais la capacité à mener cette investigation complète de manière autonome et l'accès effectif au corpus DEX restent à valider.
+
+### 30.9. Protocole opérationnel pour les sessions d'investigation avec Claude Code et Ollama
+
+Cette section définit les précautions techniques et méthodologiques à appliquer lors des sessions d'analyse DEX confiées à Claude Code avec un modèle local Ollama. Elle servira de référence pour la préparation des missions longues, notamment les sessions nocturnes autonomes.
+
+L'objectif est de limiter les erreurs d'interprétation, les pertes de contexte, les interruptions et les modifications accidentelles du corpus. Ce protocole complète les conditions de sécurité du §30.8.
+
+#### 30.9.1. Vérifications préalables de l'environnement
+
+Avant toute investigation, Claude Code doit vérifier et consigner :
+
+- La version effective de Claude Code.
+- La version d'Ollama et l'état du serveur local.
+- Le modèle réellement chargé et utilisé (`gemma4:12b`).
+- Le point d'accès configuré, qui doit rester local (`http://127.0.0.1:11434`).
+- Le répertoire de travail courant.
+- Les outils effectivement disponibles et fonctionnels.
+- Les répertoires auxquels la session a réellement accès.
+- Les permissions effectives de lecture et d'écriture.
+- Les paramètres de délai d'attente et de nouvelle tentative.
+- La capacité de contexte effectivement configurée et acceptée par le modèle, sans reprendre comme une mesure fiable une valeur simplement supposée par Claude Code.
+
+Le démarrage réussi de Claude Code ne démontre pas à lui seul que les appels d'outils fonctionnent correctement. Un test élémentaire de lecture et de recherche dans les fichiers autorisés doit être effectué avant de commencer une longue mission.
+
+La compatibilité de Gemma 4 avec les outils doit être vérifiée dans la configuration réellement utilisée. Les résultats obtenus avec Gemma 3 ne doivent pas être extrapolés à Gemma 4.
+
+#### 30.9.2. Gestion des délais et des interruptions
+
+Les paramètres suivants ont été utilisés lors du lancement de Gemma 4 :
+
+- `CLAUDE_STREAM_IDLE_TIMEOUT_MS=900000`
+- `API_TIMEOUT_MS=900000`
+
+Ils correspondent à des délais de 15 minutes. Ils réduisent le risque d'interruption pendant une opération longue, mais ne garantissent pas une exécution sans limite de durée.
+
+Commande de référence déjà testée :
+
+```bash
+CLAUDE_STREAM_IDLE_TIMEOUT_MS=900000 API_TIMEOUT_MS=900000 ollama launch claude --model gemma4:12b -- --permission-mode plan
+```
+
+Ces paramètres ne doivent pas être considérés comme une garantie de reprise automatique. La mission doit pouvoir être reprise à partir des fichiers de suivi, même après une fermeture de session, une interruption du flux ou un redémarrage.
+
+Il faut éviter les recherches répétitives sans résultat, les sorties massives inutiles et les tâches concurrentes qui mobiliseraient inutilement les ressources du Mac mini.
+
+#### 30.9.3. Accès au corpus et protection des sources
+
+Le répertoire de référence des crossrefs est :
+
+```text
+$HOME/wyze-apk-audit-2026-11-25/dex-work/crossrefs/
+```
+
+L'accès à ce répertoire doit être vérifié explicitement à chaque nouvelle session. Une option `--add-dir` présente dans une commande ne prouve pas que l'accès a été accordé : la réponse à la demande de confiance et le résultat effectif de la lecture doivent être contrôlés.
+
+Le mode Plan de Claude Code ne constitue pas une protection système en lecture seule.
+
+Avant une mission prolongée, il faut donc mettre en place une séparation effective :
+
+- Corpus DEX et crossrefs d'origine : lecture seule au niveau du système de fichiers.
+- Espace de travail de l'agent : écriture autorisée uniquement dans le répertoire de mission prévu.
+- Rapports, journaux et points de reprise : enregistrés dans l'espace de travail.
+- Aucun accès en écriture aux APK, DEX, crossrefs d'origine, archives d'audit ou fichiers de production.
+
+La méthode de protection retenue doit être vérifiée avant de lancer la mission. Il ne faut pas modifier les permissions du corpus d'origine sans autorisation explicite.
+
+#### 30.9.4. Précautions spécifiques à l'interprétation des dumps DEX
+
+**A. Ne pas confondre unités de code et octets**
+
+Dans les dumps DEX, la valeur `insns size` est exprimée en unités de code de 16 bits, et non directement en octets.
+
+Il faut donc multiplier cette valeur par deux pour obtenir la taille en octets du tableau d'instructions.
+
+Exemple :
+
+```text
+insns size : 529
+```
+
+Cela correspond à :
+
+```text
+529 unités de 16 bits = 1058 octets
+```
+
+Cette conversion concerne la taille du tableau d'instructions. Elle ne doit pas être appliquée aveuglément à tous les offsets rencontrés dans les dumps.
+
+Pour chaque valeur numérique, Claude Code doit préciser ce qu'elle représente et son unité :
+
+- Offset dans le fichier DEX.
+- Offset de méthode ou de structure.
+- Position dans le dump textuel.
+- Numéro de ligne.
+- Taille en unités de code de 16 bits.
+- Taille en octets.
+
+Les offsets hexadécimaux affichés dans les dumps doivent être conservés exactement. Leur signification doit être vérifiée avant toute conversion ou comparaison.
+
+**B. Vérifier l'en-tête complet de chaque méthode**
+
+Aucun extrait de code ne doit être interprété isolément sans identification de la méthode qui le contient.
+
+Pour chaque méthode étudiée, relever autant que possible :
+
+- Le nom du fichier `base-classesXX.txt`.
+- Le descripteur complet de la classe.
+- Le nom de la méthode.
+- Son prototype et ses types de paramètres et de retour.
+- Son numéro ou identifiant de méthode lorsqu'il est disponible.
+- Son offset.
+- Ses flags et son type d'accès.
+- Les informations de registres (`registers_size`, `ins_size`, `outs_size` lorsqu'elles sont présentes).
+- La valeur `insns size`.
+- Le début et la fin du corps de méthode.
+
+Si un extrait commence au milieu d'une méthode, remonter jusqu'à son en-tête avant de tirer une conclusion.
+
+Les extractions par `grep`, `sed` ou scripts doivent conserver suffisamment de contexte pour identifier sans ambiguïté la méthode concernée.
+
+**C. Reconstituer correctement les registres et les appels**
+
+Lorsqu'une valeur est suivie à travers plusieurs instructions, il faut :
+
+- Identifier le registre source et le registre destination de chaque instruction.
+- Suivre les éventuels `move`, `move-object` et conversions.
+- Examiner les instructions `invoke-*` et leurs arguments dans le bon ordre.
+- Examiner l'instruction `move-result*` immédiatement associée à l'appel.
+- Tenir compte des paramètres de méthode et de leur correspondance avec les registres.
+- Tenir compte des valeurs larges occupant deux registres (`long` et `double`).
+- Ne pas confondre un registre local avec un registre de paramètre.
+- Remonter jusqu'à la véritable source de la donnée, et non s'arrêter au premier appel intermédiaire.
+
+Toute chaîne de provenance doit être vérifiable instruction par instruction.
+
+**D. Distinguer les opérations de sérialisation, les conversions et les affectations**
+
+Un setter ne démontre pas que la valeur qu'il reçoit a été générée à cet endroit. De même, une méthode de conversion ou de sérialisation ne prouve pas l'origine d'une donnée.
+
+Il faut distinguer :
+- La lecture d'une valeur depuis une réponse ou un objet.
+- La conversion d'un modèle vers un autre.
+- La copie d'un champ.
+- L'affectation par setter.
+- La construction effective d'une URL.
+- L'utilisation finale de cette URL par le lecteur vidéo.
+
+Une conclusion sur la provenance de `videoUrl` doit remonter jusqu'à la source réelle de la valeur.
+
+#### 30.9.5. Organisation obligatoire des fichiers de suivi
+
+Chaque mission longue doit disposer de son propre sous-répertoire dans :
+
+```text
+~/wyze-agent-workspace/
+```
+
+Pour la prochaine investigation, le répertoire proposé est :
+
+```text
+~/wyze-agent-workspace/nightly-kvs-investigation/
+```
+
+Les fichiers suivants doivent être créés dès le début de la mission :
+
+| Fichier | Contenu |
+|---|---|
+| `00-SESSION.md` | Date, versions, modèle, configuration, permissions et accès vérifiés. |
+| `01-PLAN.md` | Objectif, questions, ordre des investigations et critères de réussite. |
+| `02-INDEX-METHODES.md` | Inventaire des classes, méthodes, prototypes et offsets examinés. |
+| `03-ANALYSE-ISKV.md` | Analyse des quatre écritures de `WpkEventData.isKvs` et de leur provenance. |
+| `04-VIDEOURL-CALLSITES.md` | Analyse des appels à `WpkEventData.setVideoUrl(String)` et des valeurs transmises. |
+| `05-KVS-REPLAY-V4.md` | Reconstitution du parcours KVS Replay v4 jusqu'à l'URL vidéo. |
+| `06-GWELL-COMPARAISON.md` | Analyse séparée du mécanisme Gwell et comparaison avec KVS. |
+| `07-PREUVES.md` | Références précises aux fichiers, lignes, méthodes, offsets et extraits justificatifs. |
+| `08-QUESTIONS-OUVERTES.md` | Hypothèses, contradictions, inconnues et pistes non résolues. |
+| `JOURNAL.md` | Historique chronologique des opérations, recherches et résultats. |
+| `ETAT-REPRISE.md` | État courant de la mission et instructions précises pour reprendre après interruption. |
+
+Ces fichiers sont des documents de travail. Ils ne doivent pas être confondus avec le rapport d'audit public du dépôt GitHub.
+
+Le journal et le fichier d'état de reprise doivent être actualisés après chaque étape significative, et impérativement avant toute interruption volontaire.
+
+Les recherches répétitives peuvent être automatisées par des scripts locaux, mais les scripts et leurs résultats doivent rester dans le répertoire de mission. Le corpus source ne doit jamais être modifié.
+
+#### 30.9.6. Exigences de preuve et qualification des résultats
+
+Chaque résultat doit être classé dans l'une des catégories suivantes :
+
+- **Établi** : démontré directement par les instructions ou les données examinées.
+- **Vérifié** : confirmé par une seconde méthode ou une autre source indépendante.
+- **Hypothèse** : interprétation plausible qui reste à démontrer.
+- **Inconnu** : information qui n'a pas été retrouvée.
+- **Contradiction** : éléments incompatibles qui nécessitent une investigation supplémentaire.
+
+Une affirmation doit être accompagnée de références permettant de la retrouver :
+
+- Fichier exact.
+- Classe et méthode.
+- Prototype.
+- Offset et, si nécessaire, numéro de ligne.
+- Extrait de code pertinent.
+- Explication du raisonnement reliant l'observation à la conclusion.
+
+Il est interdit de présenter comme démontrée une conclusion fondée uniquement sur le nom d'une méthode, d'une classe, d'une variable ou d'un package.
+
+Exemple : la présence de `WssCpEventHelper.getEventUrl` ne permet pas à elle seule de conclure à la production d'une URL de lecture vidéo. Son association avec `camplus.thumbnail` et `WssCpThumbnailConsumer` impose de déterminer la nature exacte de la ressource retournée avant de la rattacher au parcours Replay v4.
+
+#### 30.9.7. Règles de conduite d'une mission nocturne prolongée
+
+Claude Code doit travailler de manière autonome dans le périmètre autorisé, sans attendre une validation humaine à chaque recherche documentaire.
+
+Il doit néanmoins respecter les règles suivantes :
+
+1. Lire les sections pertinentes du rapport existant avant de commencer, afin d'éviter les doublons et les conclusions déjà invalidées.
+2. Vérifier les accès et les outils avant de lancer les analyses.
+3. Suivre une question jusqu'à sa résolution ou documenter précisément le blocage.
+4. Ne pas répéter indéfiniment une recherche qui échoue.
+5. En cas de piste bloquée, passer à une autre piste utile et revenir ensuite si nécessaire.
+6. Ne pas s'arrêter après quelques résultats intéressants si des appels ou des sources restent à examiner.
+7. Ne pas inventer de résultats, de chemins de fichiers, d'offsets ou de vérifications.
+8. Ne pas modifier le rapport GitHub pendant la mission.
+9. Ne pas effectuer de requête réseau vers Wyze, de renouvellement de jeton, de téléchargement de vidéo ou d'opération sur le NAS.
+10. Conserver un état de reprise suffisamment précis pour qu'une autre session puisse continuer sans recommencer les travaux.
+
+Si le contexte du modèle devient insuffisant, Claude Code doit produire un état de reprise complet avant de poursuivre dans une nouvelle session.
+
+#### 30.9.8. Bilan obligatoire en fin de mission
+
+À la fin de la session, Claude Code doit produire un bilan qui distingue clairement :
+
+- Les objectifs atteints.
+- Les chaînes de provenance entièrement reconstituées.
+- Les éléments vérifiés mais encore incomplets.
+- Les hypothèses non démontrées.
+- Les contradictions rencontrées.
+- Les opérations impossibles ou bloquées, avec leurs raisons.
+- Les fichiers de preuve et de suivi créés.
+- Les prochaines étapes concrètes, classées par priorité.
+
+Le fichier `ETAT-REPRISE.md` doit être actualisé une dernière fois. Le rapport final doit permettre de reprendre l'investigation sans dépendre de l'historique de la conversation Claude Code.
+
+Ce protocole est destiné à être réutilisé dans les futurs prompts de mission. Il ne remplace pas la définition de l'objectif technique : chaque mission doit conserver un périmètre précis, des critères de réussite mesurables et des interdictions explicites.
