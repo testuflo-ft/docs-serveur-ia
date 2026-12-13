@@ -6650,3 +6650,203 @@ Les méthodes englobantes et l'origine des registres transmis au setter n'ont pa
 Il faudra procéder appel par appel et distinguer les parseurs de réponses réseau des conversions de modèles et des éventuelles constructions locales d'URL.
 
 Aucune modification de production ni aucun téléchargement vidéo n'a été réalisé dans le cadre de cette analyse.
+
+## 30. Mise en place d'un environnement d'investigation avec Claude Code et Ollama — 13 décembre 2026
+
+### 30.1. Objectif
+
+Mettre en place un agent local capable d'explorer directement les fichiers DEX et leurs cross-references, d'exécuter des recherches et de documenter les résultats, afin de réduire les allers-retours manuels de commandes Bash et de sorties copiées dans une conversation.
+
+La priorité est de réutiliser l'installation Ollama existante sur le Mac mini, sans perturber AnythingLLM, Open WebUI, Homer, le NAS SERVOR ni les autres services.
+
+### 30.2. Installation de Claude Code
+
+La commande suivante a été lancée depuis le terminal du Mac mini :
+
+`ollama launch claude`
+
+Ollama a installé Claude Code et affiché les informations suivantes :
+
+- Version Claude Code : `2.1.346`.
+- Emplacement : `~/.local/bin/claude`.
+- Avertissement : `~/.local/bin` n'est pas présent dans le `PATH` du shell. La correction proposée par l'installateur n'a pas encore été appliquée.
+
+Le premier démarrage a présenté un sélecteur de modèles comprenant des modèles distants marqués `:cloud` et plusieurs modèles locaux.
+
+Le modèle `gemma3:12b` apparaissait déjà dans la section « More », sans indication « not downloaded ». Aucun nouveau modèle n'a été téléchargé pendant cette étape.
+
+### 30.3. Création de l'espace de travail et accès aux crossrefs
+
+Le premier démarrage de Claude Code a été effectué depuis :
+
+`/Users/florian/lavasr-audio`
+
+À l'écran de confiance du dossier, le choix « No, exit » a été retenu. Aucun accès général à ce projet n'a donc été accordé.
+
+Un espace de travail distinct a ensuite été créé :
+
+`$HOME/wyze-agent-workspace`
+
+Claude Code a été relancé avec :
+
+```bash
+mkdir -p "$HOME/wyze-agent-workspace" &&
+cd "$HOME/wyze-agent-workspace" &&
+ollama launch claude --model gemma3:12b -- \
+  --permission-mode plan \
+  --add-dir "$HOME/wyze-apk-audit-2026-11-25/dex-work/crossrefs"
+```
+
+À l'écran de confiance concernant le répertoire supplémentaire `dex-work/crossrefs`, le choix « Yes, add it » a été retenu.
+
+La session affichait :
+
+- Répertoire courant : `~/wyze-agent-workspace`.
+- Modèle : `gemma3:12b`.
+- Mode : `plan mode on`.
+
+**Limite de sécurité :** le mode Plan est un mode de permissions de Claude Code, mais ne constitue pas une protection en lecture seule au niveau du système de fichiers. L'écran de confiance précisait que Claude Code et ses outils pouvaient lire, modifier et exécuter des fichiers dans le répertoire ajouté.
+
+Aucune protection système supplémentaire (droits Unix, compte macOS dédié ou sandbox) n'a été mise en place à cette étape. Aucune modification des fichiers crossrefs n'a été rapportée.
+
+### 30.4. Vérification de la connexion Ollama
+
+La commande `/status` de Claude Code a affiché :
+
+| Paramètre | Valeur observée |
+|---|---|
+| Version | `2.1.346` |
+| Répertoire courant | `/Users/florian/wyze-agent-workspace` |
+| Auth token | `ANTHROPIC_AUTH_TOKEN` |
+| Anthropic base URL | `http://127.0.0.1:11434` |
+| Modèle | `gemma3:12b` |
+| Peer address | `uds:/tmp/cc-socks/4507.sock` |
+
+La valeur `Anthropic base URL = http://127.0.0.1:11434` confirme que le point d'accès configuré pour les requêtes de modèle est le serveur Ollama local.
+
+L'écran d'accueil affichait néanmoins le libellé « API Usage Billing ». Ce libellé ne permet pas, à lui seul, de conclure à une facturation Anthropic ni à l'absence de communications réseau annexes.
+
+Aucun audit réseau complet de Claude Code n'a encore été réalisé.
+
+Claude Code affichait également :
+
+`Model "gemma3:12b" isn't recognized · context assumed to be 1m tokens`
+
+La fenêtre de contexte effectivement utilisée par Gemma 3 dans cette intégration n'a donc pas été vérifiée. La valeur d'un million de tokens est une hypothèse par défaut affichée par Claude Code, et non une mesure de la capacité réelle du modèle.
+
+### 30.5. Échec du test d'utilisation des outils avec Gemma 3 12B
+
+Une mission d'analyse statique a été soumise à Claude Code afin d'examiner les quatre écritures du champ `WpkEventData.isKvs`, d'identifier leurs méthodes englobantes et de suivre l'origine des valeurs.
+
+La mission exigeait l'utilisation des outils locaux de Claude Code pour rechercher et examiner les fichiers crossrefs, sans les modifier.
+
+La requête a échoué immédiatement avec :
+
+```text
+API Error: 400
+registry.ollama.ai/library/gemma3:12b does not support tools
+```
+
+**Conclusion établie :** le modèle Ollama `gemma3:12b` ne prend pas en charge les appels d'outils requis par cette intégration Claude Code.
+
+Claude Code est installé et son point d'accès de modèle est configuré sur Ollama local, mais Gemma 3 12B ne permet pas de conduire l'investigation autonome demandée dans cette configuration.
+
+L'installation de Claude Code est donc réalisée, mais l'objectif d'un agent local autonome opérationnel n'est pas atteint.
+
+### 30.6. Ressources disponibles et modèles envisagés
+
+Une vérification de l'espace disque du Mac mini a retourné :
+
+- Volume de données : 460 GiB.
+- Espace utilisé : 157 GiB.
+- Espace disponible : 278 GiB.
+
+La préférence exprimée est de privilégier des modèles non chinois.
+
+Les modèles envisagés sont :
+
+- `gemma4:12b`, modèle Google DeepMind, comme candidat à tester pour remplacer Gemma 3 ;
+- un modèle Mistral, notamment Mistral Small, comme alternative française.
+
+Aucun de ces modèles supplémentaires n'a été téléchargé ou testé dans cette séquence.
+
+Leur compatibilité effective avec Claude Code et les appels d'outils devra être vérifiée avant toute mission d'investigation. Il faudra également vérifier le contexte réellement accepté par le modèle.
+
+### 30.7. Outil Python de recherche ponctuelle
+
+Un script Python autonome `wyze_probe.py` a été fourni et placé par l'utilisateur dans :
+
+`$HOME/Downloads/wyze_probe.py`
+
+Le script a été exécuté avec succès sur les crossrefs existantes. Il a détecté 36 fichiers `base-classes*.txt`.
+
+Commande de test :
+
+```bash
+python3 "$HOME/Downloads/wyze_probe.py" method WpkEventData.isKvs
+```
+
+Le script a retrouvé la définition dans `base-classes3.txt`, ligne 1362217, offset `0x2f9984`, et extrait le corps suivant :
+
+```smali
+iget-boolean v0, v0, Lcom/wyze/platformkit/model/WpkEventData;.isKvs:Z
+return v0
+```
+
+Une seconde recherche :
+
+```bash
+python3 "$HOME/Downloads/wyze_probe.py" search 'WpkEventData;.isKvs:Z' --limit 80
+```
+
+a retourné sept références au champ `WpkEventData.isKvs:Z` dans `base-classes3.txt` :
+
+**Quatre écritures `iput-boolean` :**
+
+- Ligne 1359792, offset `0x2fa602`.
+- Ligne 1359927, offset `0x2fa71a`.
+- Ligne 1360121, offset `0x2fa9c2`.
+- Ligne 1362959, offset `0x2faca0`.
+
+**Trois lectures `iget-boolean` :**
+
+- Ligne 1362218, offset `0x2f9994`.
+- Ligne 1363733, offset `0x2fa332`.
+- Ligne 1364394, offset `0x2fb0ec`.
+
+Le corps du getter établit que `WpkEventData.isKvs()` retourne directement le champ booléen `isKvs`.
+
+L'origine de ce champ dépend donc de l'analyse des quatre écritures. Elle n'est pas encore déterminée.
+
+Cet outil constitue une première automatisation des recherches ponctuelles. Il ne réalise pas encore d'indexation SQLite ni de reconstitution automatique complète des chaînes d'appels.
+
+### 30.8. État et prochaines étapes
+
+**Établi :**
+
+- Claude Code `2.1.346` a été installé sous `~/.local/bin/claude` par `ollama launch claude`.
+- L'espace de travail `~/wyze-agent-workspace` a été créé.
+- Le répertoire `dex-work/crossrefs` a été ajouté à la session après confirmation de confiance.
+- Le mode Plan était activé.
+- `/status` a confirmé le point d'accès local `http://127.0.0.1:11434` et le modèle `gemma3:12b`.
+- Le test d'une mission nécessitant l'utilisation des outils a échoué parce que Gemma 3 12B ne les prend pas en charge dans cette intégration.
+- `wyze_probe.py` fonctionne sur les crossrefs et retrouve les quatre écritures du champ `isKvs`.
+
+**Non établi :**
+
+- La compatibilité de `gemma4:12b` avec Claude Code et les outils.
+- La compatibilité d'un modèle Mistral avec cette configuration.
+- Le contexte réellement exploitable par les modèles envisagés.
+- L'absence de communications réseau annexes de Claude Code.
+- L'existence d'une protection système garantissant l'accès en lecture seule aux crossrefs.
+- La capacité d'un modèle local à conduire de manière fiable une investigation longue sur les DEX.
+
+**Prochaine étape :**
+
+1. Tester un modèle local non chinois prenant effectivement en charge les appels d'outils, sans télécharger plusieurs modèles simultanément.
+2. Vérifier son fonctionnement sur une tâche élémentaire nécessitant la lecture d'un fichier et l'exécution d'une commande locale.
+3. Prévoir une protection système du corpus DEX/crossrefs avant toute investigation autonome prolongée.
+4. Reprendre l'analyse des quatre écritures de `WpkEventData.isKvs` seulement après validation du fonctionnement des outils.
+
+Aucun modèle supplémentaire n'a été téléchargé, aucune base SQLite n'a été créée, aucune modification des fichiers crossrefs n'a été effectuée et aucun changement au NAS ou aux services de production n'a été réalisé dans cette séquence.
+
