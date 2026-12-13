@@ -6820,33 +6820,72 @@ L'origine de ce champ dépend donc de l'analyse des quatre écritures. Elle n'es
 
 Cet outil constitue une première automatisation des recherches ponctuelles. Il ne réalise pas encore d'indexation SQLite ni de reconstitution automatique complète des chaînes d'appels.
 
-### 30.8. État et prochaines étapes
+### 30.8. État et prochaines étapes — mise à jour du 13 décembre 2026
 
-**Établi :**
+**État établi :**
 
-- Claude Code `2.1.346` a été installé sous `~/.local/bin/claude` par `ollama launch claude`.
-- L'espace de travail `~/wyze-agent-workspace` a été créé.
-- Le répertoire `dex-work/crossrefs` a été ajouté à la session après confirmation de confiance.
-- Le mode Plan était activé.
-- `/status` a confirmé le point d'accès local `http://127.0.0.1:11434` et le modèle `gemma3:12b`.
-- Le test d'une mission nécessitant l'utilisation des outils a échoué parce que Gemma 3 12B ne les prend pas en charge dans cette intégration.
-- `wyze_probe.py` fonctionne sur les crossrefs et retrouve les quatre écritures du champ `isKvs`.
+- Claude Code `2.1.346` est installé sous `~/.local/bin/claude`.
+- L'espace de travail utilisé est `~/wyze-agent-workspace`.
+- Ollama expose le point d'accès local `http://127.0.0.1:11434`.
+- Le modèle initial `gemma3:12b` ne prenait pas en charge les appels d'outils dans cette intégration. Le test correspondant avait échoué avec une erreur HTTP 400.
+- Une session ultérieure a été lancée avec `gemma4:12b` au moyen de `ollama launch claude`.
+- Après quatre tentatives infructueuses et environ 25 minutes d'attente, Claude Code a démarré. La mission exécutée ensuite a duré environ cinq minutes et s'est terminée à 21 h 37.
+- Le mode Plan était activé pendant cette session.
+- Le démarrage de Claude Code avec Gemma 4 est donc effectivement obtenu. Cela ne suffit toutefois pas à démontrer que toutes les fonctions d'outillage nécessaires à une investigation prolongée sont fiables.
 
-**Non établi :**
+**Limite d'accès au corpus DEX :**
 
-- La compatibilité de `gemma4:12b` avec Claude Code et les outils.
-- La compatibilité d'un modèle Mistral avec cette configuration.
-- Le contexte réellement exploitable par les modèles envisagés.
-- L'absence de communications réseau annexes de Claude Code.
-- L'existence d'une protection système garantissant l'accès en lecture seule aux crossrefs.
-- La capacité d'un modèle local à conduire de manière fiable une investigation longue sur les DEX.
+Lors du lancement de la session Gemma 4, l'accès supplémentaire à :
 
-**Prochaine étape :**
+`$HOME/wyze-apk-audit-2026-11-25/dex-work/crossrefs`
 
-1. Tester un modèle local non chinois prenant effectivement en charge les appels d'outils, sans télécharger plusieurs modèles simultanément.
-2. Vérifier son fonctionnement sur une tâche élémentaire nécessitant la lecture d'un fichier et l'exécution d'une commande locale.
-3. Prévoir une protection système du corpus DEX/crossrefs avant toute investigation autonome prolongée.
-4. Reprendre l'analyse des quatre écritures de `WpkEventData.isKvs` seulement après validation du fonctionnement des outils.
+a fait l'objet d'une demande de confirmation de confiance. Le choix de refus a été retenu.
 
-Aucun modèle supplémentaire n'a été téléchargé, aucune base SQLite n'a été créée, aucune modification des fichiers crossrefs n'a été effectuée et aucun changement au NAS ou aux services de production n'a été réalisé dans cette séquence.
+Claude Code a indiqué que la session démarrait sans ce répertoire supplémentaire. Il ne faut donc pas considérer que cette session disposait d'un accès direct aux 36 fichiers `base-classes*.txt`.
 
+Cette situation doit être distinguée de la session Gemma 3 décrite au §30.3, dans laquelle l'accès au répertoire avait été accepté.
+
+Le mode Plan ne constitue pas une protection système en lecture seule. Toute investigation autonome prolongée devra disposer d'un accès au corpus explicitement vérifié et d'une protection adaptée contre sa modification.
+
+**Résultats DEX complémentaires identifiés pendant la reprise de l'analyse :**
+
+Les recherches effectuées sur les extraits disponibles ont fait apparaître plusieurs pistes à examiner, sans les considérer comme des chaînes de provenance entièrement démontrées :
+
+- Dans `base-classes3.txt`, plusieurs traitements comparent une valeur JSON à la chaîne `"kvs"` avant d'appeler `WpkEventData.setKvs(true)`.
+- Dans `base-classes19.txt`, autour de `0x214436`, un traitement lit `resource_type`, appelle `WssCpEventUtil.isKvsOrWvs` et renseigne `isKvs`.
+- Dans `base-classes21.txt`, autour de `0x105462`, un traitement lit également `resource_type`, le compare à `"kvs"` et renseigne le champ correspondant.
+- Dans `base-classes16.txt`, autour de `0x12fd90` et `0x130070`, des comparaisons avec `"kvs"` sont présentes.
+- Dans `base-classes23.txt`, autour de `0x1cb380`, `RecordEventVideoCard` recopie `isKvs` de `ServiceSecurityCameraEvent` vers `WpkEventData`, puis appelle `WssCpEventHelper.getEventUrl` avec le callback `RecordEventVideoCard$a`.
+
+**Réserve :** `WssCpEventHelper` appartient au traitement `camplus.thumbnail` et le callback identifié est associé à `WssCpThumbnailConsumer`. Ces éléments ne démontrent pas que la valeur retournée est une URL de lecture vidéo. Il faut déterminer précisément la nature de cette URL avant de la raccorder au parcours Replay v4.
+
+Ces observations ne remplacent pas l'analyse des quatre écritures de `WpkEventData.isKvs` déjà recensées au §30.7, ni l'examen des appelants de `WpkEventData.setVideoUrl` prévu au §29.10.
+
+**Prochaine investigation : provenance de l'URL vidéo**
+
+La mission suivante devra reprendre les travaux du §29.11 et se concentrer sur les points suivants :
+
+1. Examiner tous les sites d'appel de `WpkEventData.setVideoUrl(String)`, notamment dans `base-classes14.txt`, `base-classes16.txt` et `base-classes19.txt`.
+2. Pour chaque appel, identifier la valeur effectivement transmise au setter et remonter jusqu'à sa source : réponse réseau, objet d'événement, conversion de modèle ou autre traitement.
+3. Examiner `WssCpEventHelper.getEventUrl`, `RecordEventVideoCard$a` et `WssCpThumbnailConsumer` afin d'établir si le résultat concerne une miniature, un fichier vidéo ou une autre ressource.
+4. Reconstituer le parcours KVS Replay v4 depuis les données de l'événement jusqu'à la réponse du serveur et à l'affectation finale de `videoUrl`.
+5. Distinguer explicitement ce parcours du mécanisme Gwell et du parcours de repli Signature2 déjà documentés dans les sections précédentes.
+6. Comparer les résultats avec les données de l'événement `GW_BE1` afin de déterminer si les informations disponibles permettent de reconstruire une demande de replay exploitable.
+7. Déterminer quelles opérations seraient nécessaires pour reproduire ce mécanisme depuis SERVOR et quelles informations d'authentification seraient requises.
+
+**Conditions d'exécution et de sécurité :**
+
+- Utiliser exclusivement le modèle local `gemma4:12b` via Ollama, afin de ne pas consommer le quota d'un modèle distant.
+- Vérifier explicitement l'accès effectif aux fichiers DEX avant de commencer l'investigation.
+- Prévoir un corpus de travail protégé en lecture seule au niveau du système de fichiers, tout en conservant la possibilité d'écrire les rapports et les points de reprise dans `~/wyze-agent-workspace`.
+- Ne pas modifier les APK, les DEX ou les crossrefs d'origine.
+- Ne pas effectuer de requête réseau vers Wyze.
+- Ne pas renouveler de jeton, ne pas télécharger de vidéo et ne pas intervenir sur les services de production ou le NAS.
+- Enregistrer les résultats, les références de fichiers, les lignes, les offsets et les limites de preuve dans un rapport Markdown distinct, dans `~/wyze-agent-workspace`.
+- Conserver des points de reprise réguliers pour permettre de poursuivre l'analyse après interruption.
+
+**Critère de réussite :**
+
+L'investigation ne sera considérée comme achevée que lorsque la provenance de l'URL vidéo aura été reconstituée à partir des éléments DEX, que les parcours KVS et Gwell auront été distingués, et qu'un rapport documentera précisément les éléments établis, les hypothèses restantes et les conditions nécessaires à une récupération reproductible des vidéos sur SERVOR.
+
+À ce stade, le démarrage de Claude Code avec Gemma 4 est obtenu, mais la capacité à mener cette investigation complète de manière autonome et l'accès effectif au corpus DEX restent à valider.
