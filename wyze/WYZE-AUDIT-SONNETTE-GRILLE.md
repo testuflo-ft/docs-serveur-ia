@@ -7256,4 +7256,232 @@ Le réseau Docker dédié a été créé avec les paramètres suivants :
 Commande utilisée :
 
 ```bash
-sudo
+sudo docker network create --driver bridge \
+  --subnet 172.28.50.0/24 \
+  --gateway 172.28.50.1 \
+  wyze-net
+```
+
+Un premier test avec `busybox:1.36.1` a confirmé que le port TCP 5433 de la passerelle `172.28.50.1` était accessible depuis un conteneur connecté à `wyze-net`.
+
+Configuration PostgreSQL 17 observée :
+
+```conf
+listen_addresses = '*'
+port = 5433
+unix_socket_directories = '/volume1/@appdata/postgresql'
+```
+
+Le paramètre `listen_addresses` implique une écoute sur les interfaces IPv4 et IPv6. L'autorisation des connexions est contrôlée séparément par `pg_hba.conf`.
+
+La règle dédiée au collecteur est :
+
+```conf
+host    wyze_archive    wyze_collector    172.28.50.0/24    scram-sha-256
+```
+
+Une sauvegarde du fichier original a été créée avant modification :
+
+```text
+/volume1/@appdata/postgresql/data/pg_hba.conf.pre-wyze-20261214
+```
+
+La sauvegarde a conservé le propriétaire et les permissions du fichier original. Le fichier modifié appartient à `sc-postgresql:synocommunity` et est en mode 600.
+
+Le rechargement a été demandé sans redémarrer le serveur :
+
+```bash
+sudo -u sc-postgresql \
+  /var/packages/postgresql/target/bin/pg_ctl \
+  -D /volume1/@appdata/postgresql/data reload
+```
+
+Résultat observé : `server signaled`.
+
+La vue `pg_hba_file_rules` a confirmé la règle à la ligne 125, sans erreur de syntaxe :
+
+| Champ | Valeur |
+|---|---|
+| database | `{wyze_archive}` |
+| user_name | `{wyze_collector}` |
+| address | `172.28.50.0` |
+| netmask | `255.255.255.0` |
+| auth_method | `scram-sha-256` |
+| error | NULL |
+
+La vérification du masque confirme bien le sous-réseau `172.28.50.0/24`.
+
+#### 30.11.4. Création du rôle et de la base applicatifs
+
+Les objets suivants ont été créés sur PostgreSQL 17.12 :
+
+- Rôle de connexion : `wyze_collector`.
+- Limite de connexions : 5.
+- Base : `wyze_archive`.
+- Propriétaire de la base : `wyze_collector`.
+- Encodage : UTF8.
+- Locale observée : `en_US.UTF8`.
+
+Création du rôle :
+
+```sql
+CREATE ROLE wyze_collector
+    LOGIN
+    CONNECTION LIMIT 5;
+```
+
+Création de la base :
+
+```sql
+CREATE DATABASE wyze_archive
+    OWNER wyze_collector;
+```
+
+Le mot de passe du rôle a été défini de manière interactive avec la méta-commande :
+
+```text
+\password wyze_collector
+```
+
+Le secret n'est pas consigné dans ce document et ne doit jamais être copié dans le dépôt, dans les journaux ou dans une commande conservée dans l'historique du shell.
+
+Les vérifications SQL ont confirmé :
+
+- `wyze_archive` est la base courante lors de la connexion de test.
+- Son propriétaire est `wyze_collector`.
+- `datallowconn = true`.
+- Le propriétaire du schéma `public` est `pg_database_owner`.
+
+Ce dernier résultat est normal sur PostgreSQL récent : `pg_database_owner` représente le propriétaire de la base courante pour les privilèges concernés.
+
+Une première tentative de création du rôle avait échoué à cause d'une commande SQL incomplète recollée dans le tampon `psql`. Le tampon a été réinitialisé avec `\r`, puis les commandes ont été exécutées séparément et ont répondu respectivement `CREATE ROLE` et `CREATE DATABASE`. Cette erreur de saisie n'a laissé aucun objet partiellement créé.
+
+#### 30.11.5. Test des privilèges SQL du rôle applicatif
+
+Une connexion TCP locale a été ouverte avec le rôle `wyze_collector`, sur la base `wyze_archive`, avec demande interactive du mot de passe.
+
+La requête :
+
+```sql
+SELECT current_database(), current_user;
+```
+
+a renvoyé :
+
+```text
+current_database | current_user
+-----------------+--------------
+wyze_archive     | wyze_collector
+```
+
+Le rôle a ensuite réussi les opérations suivantes :
+
+```sql
+CREATE TABLE test_connection (
+    id integer PRIMARY KEY,
+    message text
+);
+
+INSERT INTO test_connection VALUES (1, 'Connexion Wyze OK');
+
+SELECT * FROM test_connection;
+
+DROP TABLE test_connection;
+```
+
+Résultats observés : `CREATE TABLE`, `INSERT 0 1`, lecture de la ligne insérée, puis `DROP TABLE`.
+
+Cela démontre que le rôle applicatif peut créer, alimenter, lire et supprimer une table dans sa base. La table de test a été supprimée ; elle ne fait pas partie du schéma permanent.
+
+Une première commande avait utilisé par inadvertance le client `psql` interne DSM 11.11 contre le serveur 17.12, ce qui a produit l'avertissement de différence de versions.
+
+Pour les opérations futures, utiliser explicitement le client du paquet :
+
+```bash
+/var/packages/postgresql/target/bin/psql --version
+```
+
+Le test final depuis Docker a bien utilisé le client PostgreSQL 17.12.
+
+#### 30.11.6. Test de bout en bout depuis un conteneur Docker
+
+Aucune image PostgreSQL n'était initialement présente sur le NAS. L'image officielle `postgres:17-alpine` a été téléchargée pour utiliser son client `psql`. Elle a servi uniquement de client temporaire ; aucun serveur PostgreSQL supplémentaire n'a été démarré.
+
+Téléchargement :
+
+```bash
+sudo docker pull postgres:17-alpine
+```
+
+Connexion depuis un conteneur éphémère connecté à `wyze-net` :
+
+```bash
+sudo docker run --rm -it \
+  --network wyze-net \
+  postgres:17-alpine \
+  psql -h 172.28.50.1 -p 5433 \
+  -U wyze_collector -d wyze_archive -W
+```
+
+Le mot de passe a été saisi à l'invite interactive, sans être placé dans la ligne de commande.
+
+La requête suivante a été exécutée depuis le conteneur :
+
+```sql
+SELECT
+    current_database(),
+    current_user,
+    inet_client_addr(),
+    inet_server_addr();
+
+SHOW server_version;
+```
+
+Résultat observé :
+
+| Champ | Valeur |
+|---|---|
+| current_database | `wyze_archive` |
+| current_user | `wyze_collector` |
+| inet_client_addr | `172.28.50.2` |
+| inet_server_addr | `172.28.50.1` |
+| server_version | `17.12` |
+
+La connexion SCRAM a réussi depuis le conteneur.
+
+Le conteneur temporaire a été supprimé automatiquement à la sortie grâce à `--rm`. L'image `postgres:17-alpine` reste téléchargée dans le cache Docker et pourra resservir aux diagnostics.
+
+**Conclusion établie :** le chemin réseau Docker `wyze-net` → passerelle hôte `172.28.50.1` → PostgreSQL 17.12 sur le port 5433 fonctionne. La règle `pg_hba.conf` correspondante est chargée ; le rôle `wyze_collector` s'authentifie et accède à `wyze_archive`.
+
+#### 30.11.7. Sécurité et limites de ce qui a été validé
+
+- L'authentification configurée est `scram-sha-256`.
+- Le chiffrement TLS PostgreSQL est désactivé (`ssl = off`) et aucun certificat ou fichier de clé serveur n'a été trouvé dans le répertoire de données lors de l'inspection.
+- SCRAM protège l'authentification ; il ne chiffre pas à lui seul le trafic SQL. Le test effectué concerne un conteneur et le serveur PostgreSQL sur le même NAS, via le bridge Docker dédié. Si l'architecture réseau ou le modèle de menace évolue, réévaluer le besoin de TLS.
+- Le serveur écoute actuellement sur toutes les interfaces, tandis que les règles HBA observées limitent les connexions TCP autorisées aux règles locales et à la règle dédiée au sous-réseau Docker. Ne pas confondre écoute réseau et autorisation d'authentification.
+- La règle HBA ne remplace pas une politique de pare-feu. Toute évolution des interfaces, du réseau Docker ou des règles HBA doit être réévaluée.
+- Aucun mot de passe, jeton Wyze ou secret d'API n'est consigné ici.
+- Aucun conteneur collecteur Wyze permanent n'a encore été créé.
+- Aucun événement Wyze n'a été interrogé et aucune vidéo n'a été téléchargée dans le cadre de cette étape.
+- Les archives existantes sous `/volume1/Wyze-Archive` n'ont pas été modifiées.
+
+#### 30.11.8. État et prochaines étapes
+
+**Établi et vérifié :**
+
+1. Une instance PostgreSQL 17.12 indépendante du PostgreSQL interne DSM 11.11 fonctionne sur SERVOR.
+2. La base `wyze_archive` et le rôle `wyze_collector` existent ; le rôle a un mot de passe défini interactivement et une limite de cinq connexions.
+3. La règle HBA dédiée au réseau `172.28.50.0/24` est chargée et ne présente pas d'erreur.
+4. Le rôle peut effectuer des opérations DDL/DML élémentaires dans sa base.
+5. Un conteneur sur `wyze-net` s'est authentifié et a interrogé le serveur PostgreSQL 17.12 avec succès.
+
+**À faire avant le déploiement du collecteur :**
+
+1. Concevoir le schéma SQL de suivi des appareils, événements, ressources KVS, états de récupération, tentatives et chemins des fichiers archivés. Les vidéos ne doivent pas être stockées dans PostgreSQL : conserver les MP4 et JSON sur le volume d'archive.
+2. Définir le conteneur applicatif, son image, son utilisateur non privilégié, ses volumes persistants et sa politique de redémarrage.
+3. Préparer le stockage du secret PostgreSQL hors du dépôt Git et hors des lignes de commande ou journaux.
+4. Définir précisément le montage en écriture limité au répertoire d'archive nécessaire ; garder les corpus d'audit et les autres données en lecture seule.
+5. Vérifier le mécanisme de supervision DSM à l'origine du statut 263 contradictoire du paquet SynoCommunity avant toute opération exigeant un redémarrage.
+6. Déployer d'abord le collecteur en mode contrôlé, sans téléchargement continu ni flux live, puis tester la récupération d'un événement ciblé avant toute automatisation périodique.
+
+Cette étape valide uniquement l'infrastructure de stockage relationnel et son accès depuis Docker. Elle ne démontre pas encore que l'API Wyze peut fournir une URL KVS Replay exploitable, ni que le collecteur saura récupérer les vidéos.
