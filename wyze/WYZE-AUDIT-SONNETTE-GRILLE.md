@@ -7132,3 +7132,72 @@ Si le contexte du modèle devient insuffisant, Claude Code doit produire un éta
 Le fichier `ETAT-REPRISE.md` doit être actualisé une dernière fois. Le rapport final doit permettre de reprendre l'investigation sans dépendre de l'historique de la conversation Claude Code.
 
 Ce protocole est destiné à être réutilisé dans les futurs prompts de mission. Il ne remplace pas la définition de l'objectif technique : chaque mission doit conserver un périmètre précis, des critères de réussite mesurables et des interdictions explicites.
+
+### 30.10. Activation effective de `/goal` dans Claude Code — incident et résolution — 14 décembre 2026
+
+Cette section consigne un incident rencontré pendant le lancement de la mission `nightly-kvs-investigation`. Il a montré qu'il ne suffit pas de voir la chaîne de caractères `/goal` au début d'un texte pour pouvoir conclure que Claude Code a enregistré un objectif actif.
+
+#### 30.10.1. Incident observé
+
+Le prompt initial préparé pour la mission commençait bien par une commande de cette forme :
+
+```text
+/goal Poursuis automatiquement la mission nightly-kvs-investigation, tour après tour, jusqu'à ce que les critères techniques soient satisfaits ou que 75 tours aient été évalués. [...]
+```
+
+La commande était suivie du cahier des charges détaillé : reprise depuis `ETAT-REPRISE.md` et `JOURNAL.md`, priorités KVS Replay v4, preuves DEX, mise à jour des rapports, restrictions de sécurité et poursuite automatique.
+
+Cependant, après le lancement de l'investigation, l'interrogation de l'état de Goal avait renvoyé :
+
+```text
+Goal
+No goal set
+/goal <condition> to set one
+```
+
+Le fait que le texte du prompt commence par `/goal` n'avait donc pas produit un objectif enregistré dans la session. La mission pouvait effectuer des recherches pendant son tour courant, mais aucun état Goal actif n'était établi.
+
+#### 30.10.2. Résolution effectivement observée
+
+Après un bilan de recherche, la commande a été saisie directement dans l'interface interactive de Claude Code, comme une commande slash autonome, et non intégrée au corps d'un long prompt :
+
+```text
+/goal La mission nightly-kvs-investigation n'est terminée que lorsque la chaîne KVS Replay v4 est reconstruite et documentée avec preuves, que l'origine de resource_version est établie ou précisément déclarée indéterminable après vérification, que le fallback Signature2 est expliqué, que le transfert de l'URL jusqu'au lecteur est démontré et que les rapports sont cohérents. Poursuis automatiquement d'un tour au suivant. À chaque tour, reprends depuis ETAT-REPRISE.md, effectue une investigation nouvelle, sauvegarde les preuves dans reports/ et actualise JOURNAL.md et ETAT-REPRISE.md. Ne déclare pas la mission terminée sur la base d'une simple synthèse.
+```
+
+Cette fois, Claude Code a affiché :
+
+```text
+Goal set: La mission nightly-kvs-investigation [...]
+Goal active
+running 21s
+
+Goal: La mission nightly-kvs-investigation [...]
+```
+
+La condition complète était réaffichée dans l'état de la session. C'est la confirmation observable que l'objectif était désormais enregistré et actif. La session poursuivait alors l'analyse de `base-classes15.txt`.
+
+#### 30.10.3. Règle opérationnelle à appliquer désormais
+
+Pour toute mission nécessitant une poursuite multi-tour :
+
+1. Lancer Claude Code et préparer l'environnement de travail conformément au §30.9.
+2. Envoyer le prompt de mission comme consignes de travail, sans considérer la présence éventuelle de la chaîne `/goal` dans ce texte comme une activation suffisante.
+3. Dans l'interface interactive de Claude Code, saisir ensuite `/goal` suivi de la condition de réussite, comme commande slash autonome. Ne pas l'inclure au milieu d'un bloc de texte destiné au modèle.
+4. Attendre la réponse de Claude Code. Vérifier qu'elle indique explicitement `Goal set` et/ou `Goal active`, et que la condition affichée correspond à celle voulue.
+5. En cas de doute, saisir `/goal` seul pour consulter l'état. Si la réponse indique `No goal set`, aucun objectif n'est actif : ressaisir la commande complète dans l'interface interactive.
+6. Ne pas confondre le lancement d'un tour d'analyse, le mode d'autorisation des outils et l'activation de Goal : ce sont des états distincts qui doivent être contrôlés séparément.
+
+**Règle de preuve :** ne jamais écrire dans un compte rendu que Goal est actif sur la seule base du prompt préparé ou de la présence de `/goal` dans celui-ci. Seul l'état retourné par Claude Code après l'exécution de la commande permet de le confirmer.
+
+#### 30.10.4. Limite constatée dans la résolution
+
+Le premier prompt demandait que 75 tours soient évalués au maximum. La commande slash finalement activée ne reprenait pas cette limite. L'état affiché confirmait donc l'objectif technique et la poursuite multi-tour, mais ne confirmait pas une limite de 75 tours. Pour toute prochaine mission avec un plafond de tours ou de durée, cette limite doit figurer explicitement dans la condition transmise à la commande `/goal`, puis être contrôlée dans l'état affiché.
+
+L'activation de Goal ne constitue pas une garantie d'exécution pendant une durée fixe ni une preuve que les critères techniques sont atteints. Elle établit que Claude Code dispose d'une condition de poursuite à évaluer. Les résultats doivent toujours être contrôlés dans les rapports et les preuves sources, conformément au §30.9.
+
+#### 30.10.5. Leçon à retenir
+
+L'incident ne provenait pas d'une condition de réussite mal formulée : le texte initial contenait bien une condition explicite et commençait bien par `/goal`. L'erreur a été de ne pas vérifier que cette commande avait été interprétée et enregistrée comme commande slash par l'interface Claude Code.
+
+À l'avenir, l'ordre fiable est donc : **préparer le prompt, exécuter `/goal` séparément dans l'interface, vérifier `Goal active`, puis seulement compter sur la poursuite multi-tour.**
