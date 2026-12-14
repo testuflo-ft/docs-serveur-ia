@@ -7201,3 +7201,59 @@ L'activation de Goal ne constitue pas une garantie d'exécution pendant une dur�
 L'incident ne provenait pas d'une condition de réussite mal formulée : le texte initial contenait bien une condition explicite et commençait bien par `/goal`. L'erreur a été de ne pas vérifier que cette commande avait été interprétée et enregistrée comme commande slash par l'interface Claude Code.
 
 À l'avenir, l'ordre fiable est donc : **préparer le prompt, exécuter `/goal` séparément dans l'interface, vérifier `Goal active`, puis seulement compter sur la poursuite multi-tour.**
+
+### 30.11. PostgreSQL 17 dédié à l'archive Wyze et réseau Docker — installation et validation — 14 décembre 2026
+
+Cette section consigne la préparation de l'infrastructure PostgreSQL dédiée au futur collecteur Wyze sur le NAS SERVOR. L'objectif est de disposer d'une base indépendante du PostgreSQL interne de DSM, puis de démontrer qu'un conteneur connecté au réseau Docker dédié peut s'y authentifier et effectuer des opérations SQL.
+
+À la date de rédaction, le collecteur Wyze lui-même n'est pas encore déployé et aucune récupération vidéo n'a été effectuée par cette infrastructure.
+
+#### 30.11.1. Décision d'architecture : préserver le PostgreSQL interne DSM
+
+L'inventaire a mis en évidence deux installations distinctes :
+
+| Élément | PostgreSQL interne DSM | PostgreSQL SynoCommunity |
+|---|---|---|
+| Version | 11.11 | 17.12 |
+| Exécutable | `/usr/bin/postgres` | `/volume1/@appstore/postgresql/bin/postgres` |
+| Répertoire de données | `/var/services/pgsql` | `/volume1/@appdata/postgresql/data` |
+| Port constaté | 5432, écoute sur `127.0.0.1` | 5433 |
+| Rôle | Services internes Synology | Base dédiée au projet Wyze |
+
+Le PostgreSQL interne DSM est utilisé par plusieurs composants Synology. Il ne doit pas être modifié, redémarré, reconfiguré ni utilisé pour les données du projet Wyze.
+
+L'instance SynoCommunity est indépendante et constitue la cible de la base applicative.
+
+Le paquet installé est `postgresql 17.12-7`. Son répertoire de données est détenu par `sc-postgresql:synocommunity`, avec des permissions restrictives : répertoire en mode 700 et fichiers de configuration sensibles en mode 600.
+
+#### 30.11.2. État du service SynoCommunity et anomalie de supervision
+
+Les vérifications ont établi les faits suivants :
+
+- Le processus PostgreSQL 17.12 est effectivement présent, avec ses processus auxiliaires.
+- `pg_ctl status`, exécuté sous le compte `sc-postgresql`, indique que le serveur fonctionne (PID observé : 15745).
+- `pg_isready -h 127.0.0.1 -p 5433` indique que le serveur accepte les connexions.
+- Les sockets observées sont `127.0.0.1:5432` pour PostgreSQL DSM et `0.0.0.0:5433` ainsi que `:::5433` pour PostgreSQL 17.
+- En revanche, `synopkg status postgresql` a retourné le statut 263, avec le message `failed to get unit status` et une présentation du paquet comme arrêté.
+
+Cette divergence entre l'état réel du processus et le statut remonté par `synopkg` n'a pas été expliquée.
+
+Aucune modification du script de service et aucun redémarrage n'ont été entrepris pour corriger cet affichage. Avant toute opération future nécessitant un redémarrage, il faudra comprendre le mécanisme de supervision DSM et cette anomalie.
+
+#### 30.11.3. Réseau Docker dédié et accès PostgreSQL
+
+Le réseau Docker dédié a été créé avec les paramètres suivants :
+
+| Paramètre | Valeur |
+|---|---|
+| Nom | `wyze-net` |
+| Pilote | `bridge` |
+| Sous-réseau | `172.28.50.0/24` |
+| Passerelle | `172.28.50.1` |
+| Interface hôte | `docker-ede59e9d` |
+| IPv6 | désactivé |
+
+Commande utilisée :
+
+```bash
+sudo
