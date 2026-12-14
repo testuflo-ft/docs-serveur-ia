@@ -7485,3 +7485,204 @@ Le conteneur temporaire a été supprimé automatiquement à la sortie grâce à
 6. Déployer d'abord le collecteur en mode contrôlé, sans téléchargement continu ni flux live, puis tester la récupération d'un événement ciblé avant toute automatisation périodique.
 
 Cette étape valide uniquement l'infrastructure de stockage relationnel et son accès depuis Docker. Elle ne démontre pas encore que l'API Wyze peut fournir une URL KVS Replay exploitable, ni que le collecteur saura récupérer les vidéos.
+
+### 30.12. Création du schéma d'archivage et première ingestion GW_BE1 — 14 décembre 2026
+
+Cette étape poursuit la préparation de PostgreSQL sur SERVOR. Elle ne concerne plus l'installation du serveur, la création de la base ou la connexion Docker, déjà documentées en §30.11. Elle porte exclusivement sur la structure des données Wyze et l'enregistrement d'un premier événement KVS.
+
+#### 30.12.1. Création du schéma `wyze`
+
+Dans la base `wyze_archive`, connectée avec le rôle `wyze_collector`, un schéma `wyze` a été créé.
+
+Cinq tables ont été définies et vérifiées :
+
+| Table | Fonction |
+|---|---|
+| `wyze.devices` | Référentiel des appareils Wyze. |
+| `wyze.events` | Événements détectés et leurs données brutes. |
+| `wyze.event_resources` | Ressources associées aux événements, notamment KVS. |
+| `wyze.retrieval_attempts` | Historique des tentatives de récupération. |
+| `wyze.archive_files` | Référencement des fichiers effectivement archivés. |
+
+Les tables utilisent des identifiants `BIGINT GENERATED ALWAYS AS IDENTITY` et des clés étrangères pour relier les appareils, les événements, leurs ressources, les tentatives de récupération et les fichiers archivés.
+
+Les données JSON sont stockées dans des colonnes `JSONB`. Les horodatages sont stockés en `TIMESTAMPTZ` et les tailles de fichiers en octets (`BIGINT`).
+
+La structure distingue ainsi :
+- l'existence d'un événement Wyze ;
+- l'existence d'une ressource vidéo associée ;
+- les tentatives effectuées pour récupérer cette ressource ;
+- l'existence d'un fichier effectivement archivé.
+
+**Point important :** l'enregistrement d'une ressource KVS ne signifie pas que sa vidéo a été récupérée. La table `archive_files` est destinée à référencer les fichiers réellement obtenus et vérifiés.
+
+#### 30.12.2. Index et correction de la stratégie d'identification
+
+Les index suivants ont été créés :
+
+- `events_device_time_idx` : recherche des événements d'un appareil par date décroissante ;
+- `events_source_key_idx` : recherche par identifiant source lorsqu'il existe ;
+- `events_device_payload_idx` : recherche par appareil et empreinte SHA-256 du payload ;
+- index sur `event_resources.event_id` ;
+- index sur le type et la version de ressource ;
+- index sur les tentatives par événement et date ;
+- index sur les tentatives par résultat et date ;
+- index sur les fichiers par événement et par empreinte SHA-256.
+
+Une première version avait défini un index unique sur `(device_id, payload_sha256)`.
+
+Cette contrainte a été abandonnée : deux événements distincts peuvent parfaitement présenter un payload identique. Une empreinte identique ne constitue donc pas une preuve d'identité entre deux événements.
+
+L'index a été remplacé par un index ordinaire non unique :
+
+```sql
+CREATE INDEX events_device_payload_idx
+ON wyze.events(device_id, payload_sha256)
+WHERE payload_sha256 IS NOT NULL;
+```
+
+La contrainte de format SHA-256 reste présente : une empreinte renseignée doit comporter 64 caractères hexadécimaux minuscules.
+
+Cette correction évite de fusionner ou de rejeter à tort des événements distincts.
+
+#### 30.12.3. Enregistrement de la sonnette GW_BE1
+
+Le premier appareil a été enregistré à partir des informations précédemment obtenues par l'API Wyze `get_object_list`.
+
+Valeurs enregistrées :
+
+| Champ | Valeur |
+|---|---|
+| `device_id` | `GW_BE1_7C78B2A71D53` |
+| `device_name` | `Sonnette Grille` |
+| `product_model` | `GW_BE1` |
+| `product_type` dans les métadonnées | `Camera` |
+| `source` dans les métadonnées | `get_object_list` |
+
+L'identifiant `GW_BE1_7C78B2A71D53` correspond à la valeur retournée dans le champ `mac` par l'API Wyze. Il ne faut pas le présenter comme une adresse MAC Ethernet physique vérifiée.
+
+L'insertion a retourné l'identifiant interne `id = 1`.
+
+L'appareil est enregistré comme actif. Les champs `first_seen_at` et `last_seen_at` sont destinés à suivre son observation dans le temps.
+
+Aucune nouvelle insertion de cet appareil n'est nécessaire pour poursuivre les essais.
+
+#### 30.12.4. Première ingestion d'un événement
+
+Le premier événement enregistré provient du fichier d'audit filtré :
+
+`06-event-GW_BE1-filtered.json`
+
+Son contenu est le suivant :
+
+```json
+{
+  "event_date_utc": "2026-11-23T08:15:17.004Z",
+  "event_category": 0,
+  "event_resources": [
+    {
+      "resource_type": "kvs",
+      "resource_version": 3,
+      "required": true,
+      "begin_time": 1795421717004,
+      "end_time": 1795421737004,
+      "is_playable": true
+    }
+  ]
+}
+```
+
+Les valeurs temporelles ont été vérifiées :
+
+- début : `1795421717004` ms, soit `2026-11-23T08:15:17.004Z` ;
+- fin : `1795421737004` ms, soit `2026-11-23T08:15:37.004Z` ;
+- durée : 20 secondes.
+
+L'événement a été associé à l'appareil interne `id = 1`.
+
+La ressource KVS enregistrée présente les caractéristiques suivantes :
+
+| Champ | Valeur |
+|---|---|
+| `resource_type` | `kvs` |
+| `resource_version` | `3` |
+| `required` | `true` |
+| `is_playable` | `true` |
+| `begin_time` | `2026-11-23T08:15:17.004Z` |
+| `end_time` | `2026-11-23T08:15:37.004Z` |
+
+L'insertion de l'événement et de sa ressource a été effectuée dans une transaction.
+
+L'événement a reçu l'identifiant interne `event_id = 1` et la ressource l'identifiant `resource_id = 1`.
+
+Les champs `source_event_key`, `event_type` et `payload_sha256` de l'événement sont restés à `NULL`, car les informations disponibles ne permettaient pas de les renseigner de façon fiable.
+
+**Limite de provenance :** le JSON utilisé est une version filtrée produite pendant l'audit. Il ne doit pas être présenté comme la réponse API originale complète. Il ne contient notamment ni identifiant source d'événement, ni URL vidéo, ni `file_id`.
+
+#### 30.12.5. Vérification de l'ingestion
+
+Une requête de jointure entre les tables `devices`, `events` et `event_resources` a confirmé la cohérence de l'enregistrement.
+
+Résultat vérifié :
+
+| Élément | Valeur |
+|---|---|
+| Appareil | Sonnette Grille |
+| Modèle | GW_BE1 |
+| Identifiant événement interne | `1` |
+| Date de l'événement | `2026-11-23 16:15:17.004+08` |
+| Timestamp Unix en ms | `1795421717004` |
+| Identifiant ressource interne | `1` |
+| Type de ressource | `kvs` |
+| Version | `3` |
+| Ressource requise | `true` |
+| Ressource lisible | `true` |
+
+Le décalage horaire affiché (`+08`) correspond à l'heure locale de SERVOR ; il ne modifie pas l'instant UTC enregistré.
+
+À ce stade, les volumes attendus sont :
+
+| Table | Nombre de lignes |
+|---|---:|
+| `wyze.devices` | 1 |
+| `wyze.events` | 1 |
+| `wyze.event_resources` | 1 |
+| `wyze.retrieval_attempts` | 0 |
+| `wyze.archive_files` | 0 |
+
+La première ingestion est donc validée au niveau de la base relationnelle.
+
+#### 30.12.6. Limites et précautions avant développement du collecteur
+
+Cette étape valide le stockage des métadonnées et les relations entre les objets. Elle ne valide pas encore la récupération effective d'une vidéo Wyze.
+
+Plusieurs points restent à traiter :
+
+1. **Identité des événements :** aucun identifiant source stable n'a encore été établi pour cet événement. Le hash du payload ne doit pas servir seul de clé d'unicité.
+2. **Provenance des données :** le champ `raw_payload` contient ici un JSON filtré. Il faudra distinguer explicitement les réponses API originales des données filtrées ou transformées.
+3. **Conservation des originaux :** JSON originaux, réponses API et vidéos doivent être conservés sous forme de fichiers sur le volume d'archive, avec leurs empreintes SHA-256. `JSONB` ne préserve pas les octets originaux ni leur mise en forme.
+4. **Version de ressource :** `resource_version` est actuellement stocké en `TEXT`. Ce choix devra être confronté au contrat réel des API Wyze avant de figer l'interface du collecteur.
+5. **Idempotence :** les règles d'insertion et de mise à jour devront empêcher les doublons sans fusionner des événements distincts.
+6. **Traçabilité :** les valeurs possibles de `retrieval_attempts.outcome` et la sémantique de `last_seen_at` restent à formaliser.
+7. **Sécurité :** le rôle et le mot de passe PostgreSQL ne doivent pas être inscrits dans le dépôt Git, les scripts en clair ou les journaux. Le trafic PostgreSQL testé précédemment n'est pas chiffré par TLS (`ssl=off`).
+8. **Stockage vidéo :** les vidéos ne doivent pas être stockées dans PostgreSQL. La base ne doit conserver que leurs chemins, tailles, empreintes et métadonnées.
+
+#### 30.12.7. État et prochaines étapes
+
+**Établi et vérifié :**
+- Schéma `wyze` créé dans `wyze_archive`.
+- Cinq tables créées et vérifiées.
+- Relations et index principaux créés.
+- Index unique sur le hash du payload remplacé par un index non unique.
+- Sonnette GW_BE1 enregistrée.
+- Premier événement du 23 novembre 2026 enregistré.
+- Ressource KVS v3 associée et vérifiée par jointure.
+
+**Non encore réalisé :**
+- Aucun collecteur Wyze n'est déployé.
+- Aucune tentative de récupération n'a encore été enregistrée dans `retrieval_attempts`.
+- Aucun fichier vidéo n'a été récupéré ni référencé dans `archive_files`.
+- Aucune automatisation périodique n'est en place.
+- La récupération d'une URL KVS Replay exploitable et l'obtention effective du média restent à démontrer.
+
+**Prochaine priorité :** poursuivre la reconstruction du mécanisme KVS Replay v4 et établir précisément les paramètres, les conditions de repli, l'authentification et la transmission de l'URL au lecteur. Le développement du collecteur ne devra commencer qu'une fois cette chaîne suffisamment démontrée, avec un essai ciblé sur un événement existant.
