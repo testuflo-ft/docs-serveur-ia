@@ -1,6 +1,6 @@
 # Livret Technique — Serveur IA Mac mini + Synology
 
-*Version 1.1 — 16 décembre 2026*
+*Version 1.2 — 16 décembre 2026*
 
 **Statuts utilisés dans ce document :**
 - ✅ Vérifié — constat direct, sortie de commande ou code examiné
@@ -105,7 +105,7 @@ Serveur IA local accessible à plusieurs utilisateurs (Florian, Chia-hua, Kostia
 |---------|--------|
 | Modèle | APC Back-UPS Pro BX850M |
 | Connecté à | Synology (USB) |
-| Signal d'extinction Mac mini via NUT | ⚙️ Serveur NAS configuré ; authentification du Mac secondaire validée ; démarrage automatique du client encore à mettre en place — voir §3.6 |
+| Signal d'extinction Mac mini via NUT | ⚙️ Client secondaire configuré et LaunchDaemon actif ; connexion au NAS vérifiée ; arrêt réel non testé — voir §3.6 |
 
 ---
 
@@ -268,47 +268,117 @@ La commande `SHUTDOWNCMD` est configurée pour demander un arrêt propre de macO
 #### 3.6.4 Vérifications effectuées le 16/12/2026
 
 | Vérification | Résultat |
-| ------------------------------------------------------- | ------------------------------------- |
+|---|---|
 | Connexion réseau Mac → SERVOR | ✅ |
 | Lecture de `ups.status` depuis le Mac avec `upsc` | ✅ `OL` |
-| État de l'onduleur au moment du test | Alimentation secteur (`OL`) |
-| Compte `macsecondary` ajouté côté NAS | ✅ |
+| État de l'onduleur au moment du contrôle | Alimentation secteur (`OL`) |
+| Compte `macsecondary` présent sur SERVOR | ✅ |
+| Rôle `upsmon secondary` | ✅ |
+| Permissions de `/etc/ups/upsd.users` | ✅ `root:root`, mode `640` |
 | Rechargement de `upsd` | ✅ |
-| Utilisateur `nobody` disponible | ✅ |
+| Processus serveur `upsd` sur SERVOR | ✅ Actif |
+| Utilisateur `nobody` disponible sur macOS | ✅ |
 | Lecture de `upsmon.conf` par `nobody` | ✅ |
-| Démarrage de `upsmon` en mode debug et premier plan | ✅ |
-| Authentification de `macsecondary` | ✅ `Logged into UPS ups@192.168.1.103` |
-| Reconnaissance du rôle `secondary` | ✅ |
+| Authentification NUT en test debug | ✅ `Logged into UPS ups@192.168.1.103` |
+| Reconnaissance du rôle secondaire | ✅ |
+| Processus `upsmon` permanent sur minimac | ✅ |
+| Connexion TCP minimac → SERVOR:3493 | ✅ `ESTABLISHED` |
+| Démarrage du LaunchDaemon macOS | ✅ `running` |
 | Arrêt réel du Mac lors d'une panne UPS | 🔲 Non testé |
-| Démarrage automatique de `upsmon` au démarrage de macOS | 🔲 Non configuré |
+| Persistance après redémarrage de minimac | 🔲 Non testée |
+| Persistance après redémarrage du service UPS ou de DSM | 🔲 Non testée |
 
-Le test `upsmon -D -F` a confirmé l'authentification et la prise en compte de l'utilisateur `nobody`.
+**Contrôle du 16/12/2026 vers 23 h :**
 
-Pour éviter tout arrêt réel pendant ce test, `SHUTDOWNCMD` avait été temporairement remplacée par `/usr/bin/true`, puis la configuration originale a été restaurée.
+Sur minimac :
+- PID `33394` : processus principal `upsmon`, exécuté par `root`, PPID 1.
+- PID `33396` : processus secondaire `upsmon`, exécuté par `nobody`, PPID 33394.
+- Connexion TCP persistante du processus secondaire : `192.168.1.104:51569` vers `192.168.1.103:3493`, état `ESTABLISHED`.
+- `launchctl print system/org.networkupstools.upsmon` : état `running`, un démarrage, aucun code de sortie.
+- `upsc ups@192.168.1.103 ups.status` : `OL`.
 
-La commande d'arrêt réelle est donc de nouveau présente dans `upsmon.conf`.
+Sur SERVOR :
+- Compte `[macsecondary]` présent avec le rôle `upsmon secondary`.
+- Fichier `/etc/ups/upsd.users` : propriétaire `root:root`, permissions `640`.
+- Processus `/usr/sbin/upsd` actif.
+
+L'authentification du compte secondaire avait été confirmée précédemment par le journal du test debug. La connexion TCP persistante confirme ensuite que le processus secondaire communique avec le serveur NUT.
+
+Aucun déclenchement FSD, aucune simulation de panne et aucun arrêt réel du Mac n'ont été effectués.
 
 #### 3.6.5 État actuel et travaux restants
 
-**État au 16/12/2026 : client secondaire configuré et authentification validée, mais service permanent non déployé.**
+**État au 16/12/2026 : client NUT secondaire actif sur minimac, avec démarrage automatique configuré par LaunchDaemon macOS.**
 
-Contrôles effectués après le test :
+Le service est installé sous :
 
-- Aucun processus `upsmon` ne tourne sur minimac.
-- `brew services info nut` indique `Running: ✘`, `Loaded: ✘`, `Schedulable: ✘`.
-- Aucun fichier plist de lancement n'a été trouvé dans le répertoire de la formule Homebrew NUT.
+`/Library/LaunchDaemons/org.networkupstools.upsmon.plist`
 
-Travaux restants :
+Identifiant LaunchDaemon :
 
-1. Préparer un `LaunchDaemon` macOS adapté, avec démarrage de `upsmon` en tant que processus privilégié et prise en compte de `RUN_AS_USER nobody`.
-2. Vérifier les permissions, le chargement et le comportement du service.
-3. Vérifier la commande d'arrêt et les conditions de déclenchement sans provoquer de coupure électrique réelle.
-4. Vérifier la persistance du compte `macsecondary` après un redémarrage contrôlé du service UPS du NAS, puis après une mise à jour DSM si nécessaire.
-5. Définir et documenter une procédure de vérification périodique.
+`org.networkupstools.upsmon`
 
-**Avertissement :** aucune simulation de panne, aucun déclenchement FSD et aucun arrêt réel du Mac n'ont été effectués. Le dispositif ne doit pas être considéré comme opérationnel tant que le démarrage automatique et le comportement d'arrêt ne sont pas validés.
+État constaté :
+- LaunchDaemon chargé dans le domaine système `launchd`.
+- Service en état `running`.
+- Processus principal exécuté par `root`.
+- Processus de surveillance exécuté par `nobody`, conformément à `RUN_AS_USER nobody`.
+- Connexion TCP au serveur NUT de SERVOR établie.
+- Aucun redémarrage automatique du service n'a été nécessaire pendant les contrôles.
 
-#### 3.6.6 Retour arrière
+Le service est configuré pour démarrer à l'ouverture du système (`RunAtLoad`) et rester actif (`KeepAlive`).
+
+**Travaux restants :**
+
+1. Vérifier la persistance du LaunchDaemon après un redémarrage contrôlé de minimac.
+2. Vérifier la persistance du compte `macsecondary` après un redémarrage contrôlé du service UPS de SERVOR, puis après un redémarrage DSM si nécessaire.
+3. Vérifier les conditions de déclenchement et la commande d'arrêt sans provoquer de coupure électrique réelle.
+4. Définir et documenter une procédure de vérification périodique.
+
+**Avertissement :** le fonctionnement permanent et la connexion réseau sont vérifiés, mais la réaction effective à une situation critique et l'arrêt réel de macOS ne sont pas testés. La persistance après redémarrage des deux machines reste à confirmer.
+
+### 3.6.6 — LaunchDaemon macOS
+
+Le client NUT du Mac mini est lancé par un LaunchDaemon macOS :
+
+- Fichier : `/Library/LaunchDaemons/org.networkupstools.upsmon.plist`
+- Propriétaire : `root:wheel`
+- Permissions : `644`
+- État constaté le 16 décembre 2026 vers 23 h : `running`
+- Processus parent : `upsmon -F` exécuté par `root`
+- Processus enfant : `upsmon -F` exécuté par `nobody`
+
+Contenu du fichier plist :
+
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>org.networkupstools.upsmon</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/opt/homebrew/opt/nut/sbin/upsmon</string>
+        <string>-F</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+</dict>
+</plist>
+
+Contrôles effectués :
+
+- `plutil -lint` : syntaxe valide.
+- `launchctl print system/org.networkupstools.upsmon` : état `running`.
+- Connexion TCP établie entre le Mac (`192.168.1.104`) et le NAS (`192.168.1.103:3493`).
+
+Le redémarrage du Mac n'a pas encore été effectué pour vérifier la persistance du service après reboot.
+
+#### 3.6.7 Retour arrière
 
 Sauvegarde du fichier NAS avant ajout du compte :
 
@@ -1296,6 +1366,8 @@ Toutes ces commandes sont en lecture seule. Elles ne prouvent pas la provenance 
 
 *Auteur : Florian — élaboré avec Claude et ChatGPT*
 *Sources : notes de passation ChatGPT (9, 11, 12 oct 2026) + conversations Claude oct 2026 + audit AnythingLLM oct 2026 + dossiers ChatGPT 23 oct 2026 + Plan-correctifs v0.4 (24 oct 2026) + passation ChatGPT du 25 oct 2026 + conclusions validées du 25 oct 2026 (21:37) + relecture du code amont par Claude le 25 oct 2026 (tag v1.17.0 et commit a5bb8b9) + Phase 0 OPS-02 (19 nov 2026)*
+*Version 1.2 — 16 décembre 2026*
+*Changements v1.2 : finalisation de la configuration NUT secondaire sur minimac ; création et activation du LaunchDaemon macOS `org.networkupstools.upsmon` ; vérification des processus `root` et `nobody`, de la connexion TCP persistante vers SERVOR:3493 et de l'état UPS `OL` ; vérification du compte `macsecondary` et des permissions de `/etc/ups/upsd.users` sur SERVOR ; mise à jour de §2.3 et §3.6. L'arrêt réel en situation critique et la persistance après redémarrage restent non testés. Aucun FSD ni test de coupure réelle effectué. Base : v1.1 (16 décembre 2026).*
 *Version 1.1 — 16 décembre 2026*
 *Changements v1.1 : documentation de l'architecture UPS/NUT maître-secondaire entre SERVOR et minimac (§2.3 et §3.6) ; ajout du compte NUT `macsecondary` sans modification du compte maître `monuser` ; configuration du client macOS et validation de l'authentification ; mise à jour de l'item 17 de la section 13. Le démarrage automatique de `upsmon` et le comportement d'arrêt restent à finaliser. Aucun test de coupure réelle effectué. Base : v1.0 (19 novembre 2026).*
 *Version 1.0 — 19 novembre 2026*
