@@ -7686,3 +7686,263 @@ Plusieurs points restent à traiter :
 - La récupération d'une URL KVS Replay exploitable et l'obtention effective du média restent à démontrer.
 
 **Prochaine priorité :** poursuivre la reconstruction du mécanisme KVS Replay v4 et établir précisément les paramètres, les conditions de repli, l'authentification et la transmission de l'URL au lecteur. Le développement du collecteur ne devra commencer qu'une fois cette chaîne suffisamment démontrée, avec un essai ciblé sur un événement existant.
+
+## 30.13. Reprise de l'investigation KVS Replay v4 avec Claude Code et Gemma 4 — 15 et 16 décembre 2026
+
+### 30.13.1. Objectif de la reprise
+
+La reprise du travail avec Claude Code avait pour objectif de poursuivre l'analyse statique des DEX de Wyze afin de comprendre la transmission de `resource_version` jusqu'à la requête KVS Replay v4.
+
+L'investigation devait notamment clarifier :
+
+- l'origine de la valeur transmise au paramètre `resource_version` ;
+- les modèles intermédiaires susceptibles de transporter cette valeur ;
+- le raccord entre les modèles issus des réponses réseau et la construction de la requête Ktor ;
+- le parcours de repli vers `WyzeEventNet` ;
+- la transmission de l'URL obtenue jusqu'au lecteur vidéo.
+
+L'objectif final reste inchangé : pouvoir récupérer sur SERVOR les vidéos historiques des événements de la sonnette `GW_BE1`, sans dépendre d'une consultation manuelle dans l'application Wyze et sans mettre en place une récupération continue susceptible de solliciter inutilement la batterie.
+
+### 30.13.2. Environnement utilisé
+
+L'investigation a été conduite sur le Mac mini, dans l'espace de travail :
+
+`~/wyze-agent-workspace/nightly-kvs-investigation`
+
+Environnement observé :
+
+| Élément | Version ou valeur |
+|---|---|
+| Claude Code | `2.1.346` |
+| Ollama | `0.35.1` |
+| Modèle | `gemma4:12b` |
+| Identifiant du modèle | `6114515d63c1` (préfixe du digest observé) |
+| Taille du modèle | Environ 8 Go |
+| Point d'accès Ollama | `http://127.0.0.1:11434` |
+| Répertoire de mission | `nightly-kvs-investigation` |
+| Répertoire des rapports | `nightly-kvs-investigation/reports` |
+
+Le modèle `gemma3:12b` avait précédemment échoué avec une erreur indiquant qu'il ne prenait pas en charge les appels d'outils dans cette intégration Claude Code (voir §30.5).
+
+Le passage à `gemma4:12b` a permis de démarrer Claude Code et de conduire une investigation utilisant les outils de lecture et de recherche sur les fichiers disponibles.
+
+Cette observation ne constitue pas une garantie générale de fiabilité de toutes les opérations d'outillage ni de toutes les missions prolongées.
+
+Les délais d'attente avaient été augmentés pour les opérations longues :
+
+```bash
+CLAUDE_STREAM_IDLE_TIMEOUT_MS=900000
+API_TIMEOUT_MS=900000
+```
+
+Des erreurs API et des périodes d'attente prolongées ont néanmoins été observées pendant la mission. Claude Code a notamment affiché des phases prolongées de traitement (« Crystallizing… »).
+
+### 30.13.3. Organisation de la mission et précautions
+
+Les travaux ont été regroupés dans :
+
+`~/wyze-agent-workspace/nightly-kvs-investigation`
+
+Les rapports sont conservés dans le sous-répertoire `reports`.
+
+Le protocole de travail vise à :
+
+- conserver les fichiers DEX et les cross-references comme sources de référence ;
+- éviter toute modification du corpus original ;
+- limiter les écritures de l'agent au répertoire de mission ;
+- documenter les en-têtes complets des méthodes et la provenance des registres ;
+- distinguer les faits établis, les éléments vérifiés, les hypothèses et les points non déterminés ;
+- ne pas considérer une simple proximité de lignes ou de classes comme une preuve de liaison entre deux parcours.
+
+Le mode Plan de Claude Code ne constitue pas, à lui seul, une protection en lecture seule au niveau du système de fichiers. Les restrictions effectives d'accès doivent être vérifiées séparément.
+
+Les éléments disponibles ne permettent pas de conclure ici à une vérification exhaustive des permissions effectives de tous les répertoires de la mission.
+
+### 30.13.4. Piste A — Construction de la requête KVS Replay v4
+
+L'analyse de `base-classes15.txt` a fait ressortir les éléments suivants :
+
+- Ligne 680718 : instruction `const/4 v6, #int 3`.
+- Ligne 687629 : présence de l'endpoint `https://kvs-service.wyzecam.com/app/v4/replay_url`.
+- Présence d'un traitement de l'en-tête `Authorization`.
+- Référence à `Lzaz;.c`, relevée dans le contexte de la récupération du token ou de la valeur d'autorisation.
+
+La classe `EventGroupOnboardingRepositoryRemoteImplementation$offboard$1` a été mentionnée pendant l'analyse, mais son identification exacte et l'en-tête complet de la méthode contenant les instructions doivent encore être confirmés.
+
+**Interprétation :**
+
+La constante entière `3` apparaît dans le chemin Ktor étudié pour la construction de la requête Replay v4.
+
+Le lien entre cette constante, le registre `v6` et le paramètre sérialisé `resource_version` a été évoqué pendant la session, mais la chaîne complète des transferts de registres et de la sérialisation n'est pas encore documentée avec les éléments DEX nécessaires à une vérification indépendante.
+
+Il n'est donc pas encore établi que la constante `3` corresponde effectivement à la valeur envoyée sous le nom `resource_version`.
+
+Il ne faut pas davantage généraliser cette valeur à toutes les voies de récupération vidéo de Wyze.
+
+**État : valeur et endpoint repérés ; provenance complète et association au paramètre `resource_version` à démontrer.**
+
+### 30.13.5. Piste B — Affectations de `ServiceSecurityCameraEvent.resource_version`
+
+Dans `base-classes16.txt`, trois affectations du champ `ServiceSecurityCameraEvent.resource_version` ont été relevées :
+
+| Ligne | Instruction rapportée |
+|---|---|
+| 122469 | `iput-object v3, v0, ...ServiceSecurityCameraEvent;.resource_version:Ljava/lang/String;` |
+| 122485 | `iput-object v6, v12, ...ServiceSecurityCameraEvent;.resource_version:Ljava/lang/String;` |
+| 122492 | `iput-object v1, v0, ...ServiceSecurityCameraEvent;.resource_version:Ljava/lang/String;` |
+
+La présence de ces trois affectations est consignée dans le rapport de preuves.
+
+En revanche, les éléments disponibles ne permettent pas encore de reconstituer :
+
+- les en-têtes complets des méthodes englobantes ;
+- la provenance exacte des registres `v3`, `v6` et `v1` ;
+- les valeurs effectivement transportées ;
+- le rôle de ces objets dans le parcours de récupération KVS ;
+- un éventuel raccord avec la requête Ktor de la piste A.
+
+**État : affectations repérées ; provenance des valeurs et raccord avec la piste A non démontrés.**
+
+### 30.13.6. Piste C — `WssCpEventModel.resource_version`
+
+Dans `base-classes19.txt`, les éléments suivants ont été relevés :
+
+- Ligne 663964 : déclaration du champ `WssCpEventModel.resource_version`, de type `String`.
+- Lignes 685367 à 685434 : méthode identifiée comme `parseObjectToEventModel`, chargée de convertir un `JSONObject` en `WssCpEventModel`.
+- Ligne 685674 : affectation du champ au moyen de l'instruction :
+
+```smali
+iput-object v1, v0, Lcom/wyze/plugin/camplus/model/WssCpEventModel;.resource_version:Ljava/lang/String;
+```
+
+L'extraction de la propriété JSON `resource_version`, notamment au moyen d'un éventuel appel à `JSONObject.optString("resource_version")`, a été évoquée pendant l'analyse.
+
+Toutefois, l'instruction exacte d'extraction et la provenance du registre `v1` n'ont pas été établies dans les éléments consignés.
+
+Il n'est donc pas encore possible d'affirmer que l'affectation observée provient directement de cette propriété JSON.
+
+Aucun raccord entre ce modèle, les affectations de la piste B et la requête Ktor de la piste A n'est démontré.
+
+**État : champ, méthode de parsing et affectation repérés ; extraction JSON exacte et raccord avec les autres pistes non démontrés.**
+
+### 30.13.7. Relations entre les pistes A, B et C
+
+Les trois pistes concernent le champ ou la valeur `resource_version`, mais elles portent sur des éléments distincts :
+
+| Piste | Élément étudié | Résultat disponible |
+|---|---|---|
+| A | Construction Ktor de Replay v4 | Constante `3`, endpoint et traitement d'autorisation repérés |
+| B | `ServiceSecurityCameraEvent` | Trois affectations du champ `resource_version` repérées |
+| C | `WssCpEventModel` | Champ, méthode de parsing et affectation repérés |
+
+À ce stade, aucun élément ne démontre que :
+
+- la valeur affectée dans le modèle B est celle qui alimente le modèle C ;
+- la valeur issue du parsing C est celle transmise à la requête A ;
+- les trois pistes appartiennent nécessairement à un même parcours d'événement ;
+- la constante `3` observée dans A est la valeur récupérée dans B ou C.
+
+Ces rapprochements restent des hypothèses de travail et ne doivent pas être présentés comme des faits établis.
+
+### 30.13.8. Parcours de repli et lecture vidéo
+
+Les rapports antérieurs documentent un raccord entre le parcours Replay v4 et `WyzeEventNet`, notamment au moyen des références relevées dans `base-classes14.txt`.
+
+Ce résultat identifie un chemin de repli, mais ne détermine pas encore la condition exacte qui provoque son utilisation.
+
+Restent notamment à établir :
+
+- le statut HTTP, l'exception ou la condition métier qui déclenche le fallback ;
+- le comportement lorsque Replay v4 ne fournit pas d'URL exploitable ;
+- la relation entre le résultat de Replay v4 et les objets transmis au lecteur ;
+- le point exact où l'URL obtenue est remise à Media3 ;
+- la possibilité de réutiliser ce parcours pour une récupération historique indépendante de l'interface de l'application.
+
+Le raccord final entre l'URL de replay et Media3 n'est donc pas démontré.
+
+### 30.13.9. État des rapports et sauvegardes au 16 décembre 2026
+
+Les rapports de la mission ont été relus et consolidés au cours des sessions des 15 et 16 décembre.
+
+**`07-PREUVES.md`**
+
+Le document contient sept preuves antérieures concernant notamment :
+
+- l'intercepteur Signature2 et le cas où `appid` est nul ;
+- le raccord ViewModel–Ktor ;
+- la déduplication par `eventId` ;
+- le cache de 400 ms ;
+- le raccord Replay v4–`WyzeEventNet` ;
+- les écritures de `WpkEventData.isKvs` ;
+- les effets Compose du StoryViewer.
+
+Un complément daté du 15 décembre y consigne les pistes A, B et C, leurs références et leurs limites.
+
+Empreinte SHA-256 observée le 16 décembre :
+
+`e330cafa9f03fa261f8a2d3b6ca87634809be523031c31e5e5d17332306226e5`
+
+Une copie fidèle a été créée sous le nom :
+
+`07-PREUVES-avant-correction-20261216.md`
+
+Les deux fichiers ont été comparés par SHA-256 et leurs empreintes étaient identiques.
+
+Une vérification ultérieure par `od` a confirmé que le début du fichier contient bien les caractères Markdown attendus (`#` et `|`). Les antislashs apparus dans certaines sorties copiées dans la conversation ne doivent donc pas être considérés comme une corruption générale du fichier.
+
+**`JOURNAL.md`**
+
+Une mise à jour a été effectuée le 16 décembre afin de consigner la consolidation des pistes A, B et C et l'état de la mission.
+
+Empreinte SHA-256 observée :
+
+`f96c2af50ac15736583a739a523605be84e726dfb9b15ca0c2843d323b0d45f1`
+
+**`ETAT-REPRISE.md`**
+
+Une mise à jour a été effectuée le 16 décembre. Elle reprend les résultats des pistes A, B et C, les limites de preuve et les travaux encore nécessaires.
+
+Empreinte SHA-256 observée :
+
+`b888b12e585f9d5d65ccee798d46b27742336f836f7d993f2872c1d789b72a8e`
+
+Ce document conserve toutefois des rubriques antérieures dont le statut doit être harmonisé avec la mise à jour du 16 décembre. Il ne faut pas interpréter la présence simultanée de tâches dans « terminés » et « en cours » comme une preuve de leur achèvement complet.
+
+**Sauvegardes antérieures :**
+
+- Un instantané des rapports a été réalisé le 15 décembre dans `reports-snapshot-20261215-2125/`.
+- Un instantané du fichier de session Claude Code a été réalisé le 15 décembre dans `session-snapshot-20261215/`.
+- L'empreinte SHA-256 du fichier de session source et de sa copie était identique au moment de cette sauvegarde : `f1a3ce32519710e92937f1eb9da7b85238ea9e55d5672061b0cff100fb1275a3`.
+
+Ces instantanés représentent l'état des fichiers à la date de leur copie. Ils ne garantissent pas que les fichiers source n'ont pas évolué ensuite.
+
+### 30.13.10. État de la mission au 16 décembre et prochaines étapes
+
+La mission Claude Code prolongée a rencontré des erreurs API et des délais d'attente importants. L'objectif `/goal` a finalement été mis en pause.
+
+Les rapports ont été consolidés, mais la chaîne complète de récupération vidéo n'est pas démontrée.
+
+Les prochaines étapes techniques sont, dans cet ordre :
+
+1. **Terminer la piste A :** retrouver l'en-tête complet de la méthode contenant la constante `3`, puis suivre les registres jusqu'à la sérialisation de la requête KVS Replay v4.
+2. **Terminer la piste B :** identifier les méthodes englobantes et reconstituer la provenance des registres affectés à `ServiceSecurityCameraEvent.resource_version`.
+3. **Terminer la piste C :** retrouver l'instruction exacte qui extrait `resource_version` du `JSONObject` et suivre la valeur jusqu'à son affectation dans `WssCpEventModel`.
+4. **Comparer les parcours :** ne relier B et C à A que si les instructions et les appels établissent effectivement cette relation.
+5. **Examiner le fallback :** identifier sa condition exacte de déclenchement.
+6. **Terminer le parcours vidéo :** suivre l'URL obtenue jusqu'au lecteur Media3 et déterminer si le téléchargement peut être effectué indépendamment de l'interface.
+
+Les sources DEX doivent rester en lecture seule. Les nouveaux résultats devront être consignés dans des fichiers distincts avant toute modification des rapports de référence.
+
+### 30.13.11. Conclusion
+
+Au 16 décembre 2026, l'environnement Claude Code associé à Ollama et à Gemma 4 a permis de poursuivre l'investigation et de consigner plusieurs pistes supplémentaires concernant `resource_version`.
+
+Les résultats les plus importants sont l'identification d'une constante `3` dans le parcours Ktor Replay v4, de trois affectations de `ServiceSecurityCameraEvent.resource_version` et d'une affectation de `WssCpEventModel.resource_version` dans une méthode de parsing.
+
+Cependant, la provenance complète de ces valeurs et leur convergence vers la requête Replay v4 ne sont pas démontrées.
+
+Le parcours de repli est identifié, mais sa condition de déclenchement reste inconnue. La transmission finale de l'URL à Media3 reste également à établir.
+
+**Aucune récupération effective d'une vidéo historique de `GW_BE1` sur SERVOR n'est démontrée par ces travaux.**
+
+La priorité demeure la démonstration de la chaîne de données et de la requête permettant de récupérer un clip historique, avant toute automatisation de l'archivage.
