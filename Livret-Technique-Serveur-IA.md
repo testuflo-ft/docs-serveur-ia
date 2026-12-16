@@ -1,6 +1,6 @@
 # Livret Technique — Serveur IA Mac mini + Synology
 
-*Version 0.9 — 8 novembre 2026*
+*Version 1.1 — 16 décembre 2026*
 
 **Statuts utilisés dans ce document :**
 - ✅ Vérifié — constat direct, sortie de commande ou code examiné
@@ -105,7 +105,7 @@ Serveur IA local accessible à plusieurs utilisateurs (Florian, Chia-hua, Kostia
 |---------|--------|
 | Modèle | APC Back-UPS Pro BX850M |
 | Connecté à | Synology (USB) |
-| Signal d'extinction Mac mini depuis DSM | 🔲 À configurer |
+| Signal d'extinction Mac mini via NUT | ⚙️ Serveur NAS configuré ; authentification du Mac secondaire validée ; démarrage automatique du client encore à mettre en place — voir §3.6 |
 
 ---
 
@@ -157,6 +157,175 @@ tailscale serve --bg --set-path /docs http://servor:8090
 ### 3.5 Tailscale Funnel — exposition publique (non fonctionnel)
 
 `tailscale funnel` testée le 13 octobre 2026 → HTTP 502. Non résolu. Piste abandonnée.
+
+### 3.6 Onduleur réseau — NUT (NAS maître / Mac mini secondaire)
+
+**Objectif**
+
+Permettre au Mac mini `minimac` de recevoir l'état de l'onduleur connecté en USB à SERVOR et de s'arrêter proprement lorsque le NAS signale une situation critique.
+
+Architecture retenue : SERVOR reste le serveur NUT maître (`primary`) ; le Mac mini est un client NUT secondaire (`secondary`). Le Mac ne pilote pas directement l'onduleur.
+
+#### 3.6.1 Architecture réseau
+
+| Élément | Valeur |
+| ------------------------- | -------------------------------------- |
+| Onduleur | APC Back-UPS, connecté en USB à SERVOR |
+| Serveur NUT maître | SERVOR — `192.168.1.103` |
+| Client NUT secondaire | minimac — `192.168.1.104` |
+| Port NUT | TCP 3493 |
+| Nom logique de l'onduleur | `ups` |
+| Liaison | Ethernet direct Mac mini ↔ NAS |
+
+Le service NUT du NAS expose l'onduleur sur le réseau local. Le Mac se connecte à `ups@192.168.1.103`.
+
+#### 3.6.2 Configuration SERVOR — DSM
+
+Configuration réseau de l'onduleur :
+
+- UPS activé (`ups_enabled="yes"`).
+- Mode USB (`ups_mode="usb"`).
+- Serveur UPS réseau activé.
+- Adresse autorisée du client secondaire : `192.168.1.104`, dans `ups_acl`.
+
+Fichier de configuration DSM :
+
+`/usr/syno/etc/ups/synoups.conf`
+
+Comptes NUT dans `/etc/ups/upsd.users` :
+
+| Compte | Rôle | Fonction |
+| -------------- | ------------------ | ------------------------------ |
+| `monuser` | `upsmon master` | Surveillance locale par SERVOR |
+| `macsecondary` | `upsmon secondary` | Authentification du Mac mini |
+
+Le compte historique `monuser` n'a pas été modifié. Un compte distinct `macsecondary` a été ajouté pour le Mac.
+
+Fichier de surveillance du NAS : `/etc/ups/upsmon.conf`.
+
+Le NAS conserve son rôle maître. Sa configuration de surveillance locale utilise `MONITOR ups@localhost ... master`.
+
+**Sauvegarde avant modification :**
+
+`/etc/ups/upsd.users.pre-macsecondary`
+
+**Rechargement de la configuration du serveur NUT :**
+
+```sh
+sudo /usr/sbin/upsd -c reload
+```
+
+La version Synology de `upsd` accepte explicitement la commande `reload` pour relire les fichiers de configuration sans arrêter le processus.
+
+**État vérifié le 16/12/2026 :**
+
+- Compte `macsecondary` ajouté dans `/etc/ups/upsd.users`.
+- Permissions du fichier : `root:root`, mode `640`.
+- `upsd -c reload` exécuté sans erreur apparente.
+- `upsc -l localhost` retourne `ups`.
+
+La persistance de cette modification après une mise à jour DSM ou un redémarrage complet du NAS reste à confirmer.
+
+#### 3.6.3 Configuration minimac — macOS
+
+NUT installé via Homebrew, version 2.8.5.
+
+Emplacement de configuration :
+
+`/opt/homebrew/etc/nut/`
+
+Fichier principal :
+
+`/opt/homebrew/etc/nut/upsmon.conf`
+
+Configuration fonctionnelle vérifiée :
+
+```conf
+RUN_AS_USER nobody
+MONITOR ups@192.168.1.103 1 macsecondary [SECRET]
+MINSUPPLIES 1
+SHUTDOWNCMD "/sbin/shutdown -h now"
+HOSTSYNC 15
+FINALDELAY 5
+```
+
+`[SECRET]` représente le mot de passe du compte NUT secondaire. La valeur réelle ne doit jamais être inscrite dans la documentation.
+
+Stockage local du secret :
+
+`$HOME/nut-mac-secondary.secret`
+
+Permissions du fichier de configuration :
+
+- propriétaire : `root`
+- groupe : `nobody`
+- mode : `640`
+
+L'utilisateur système `nobody` existe sur macOS et la lecture de la configuration par cet utilisateur a été vérifiée.
+
+La commande `SHUTDOWNCMD` est configurée pour demander un arrêt propre de macOS.
+
+#### 3.6.4 Vérifications effectuées le 16/12/2026
+
+| Vérification | Résultat |
+| ------------------------------------------------------- | ------------------------------------- |
+| Connexion réseau Mac → SERVOR | ✅ |
+| Lecture de `ups.status` depuis le Mac avec `upsc` | ✅ `OL` |
+| État de l'onduleur au moment du test | Alimentation secteur (`OL`) |
+| Compte `macsecondary` ajouté côté NAS | ✅ |
+| Rechargement de `upsd` | ✅ |
+| Utilisateur `nobody` disponible | ✅ |
+| Lecture de `upsmon.conf` par `nobody` | ✅ |
+| Démarrage de `upsmon` en mode debug et premier plan | ✅ |
+| Authentification de `macsecondary` | ✅ `Logged into UPS ups@192.168.1.103` |
+| Reconnaissance du rôle `secondary` | ✅ |
+| Arrêt réel du Mac lors d'une panne UPS | 🔲 Non testé |
+| Démarrage automatique de `upsmon` au démarrage de macOS | 🔲 Non configuré |
+
+Le test `upsmon -D -F` a confirmé l'authentification et la prise en compte de l'utilisateur `nobody`.
+
+Pour éviter tout arrêt réel pendant ce test, `SHUTDOWNCMD` avait été temporairement remplacée par `/usr/bin/true`, puis la configuration originale a été restaurée.
+
+La commande d'arrêt réelle est donc de nouveau présente dans `upsmon.conf`.
+
+#### 3.6.5 État actuel et travaux restants
+
+**État au 16/12/2026 : client secondaire configuré et authentification validée, mais service permanent non déployé.**
+
+Contrôles effectués après le test :
+
+- Aucun processus `upsmon` ne tourne sur minimac.
+- `brew services info nut` indique `Running: ✘`, `Loaded: ✘`, `Schedulable: ✘`.
+- Aucun fichier plist de lancement n'a été trouvé dans le répertoire de la formule Homebrew NUT.
+
+Travaux restants :
+
+1. Préparer un `LaunchDaemon` macOS adapté, avec démarrage de `upsmon` en tant que processus privilégié et prise en compte de `RUN_AS_USER nobody`.
+2. Vérifier les permissions, le chargement et le comportement du service.
+3. Vérifier la commande d'arrêt et les conditions de déclenchement sans provoquer de coupure électrique réelle.
+4. Vérifier la persistance du compte `macsecondary` après un redémarrage contrôlé du service UPS du NAS, puis après une mise à jour DSM si nécessaire.
+5. Définir et documenter une procédure de vérification périodique.
+
+**Avertissement :** aucune simulation de panne, aucun déclenchement FSD et aucun arrêt réel du Mac n'ont été effectués. Le dispositif ne doit pas être considéré comme opérationnel tant que le démarrage automatique et le comportement d'arrêt ne sont pas validés.
+
+#### 3.6.6 Retour arrière
+
+Sauvegarde du fichier NAS avant ajout du compte :
+
+`/etc/ups/upsd.users.pre-macsecondary`
+
+Pour restaurer le fichier précédent, uniquement après vérification qu'aucune autre modification légitime n'a été apportée depuis :
+
+```sh
+sudo cp -p /etc/ups/upsd.users.pre-macsecondary /etc/ups/upsd.users
+sudo /usr/sbin/upsd -c reload
+```
+
+Sur le Mac, une sauvegarde de la configuration initiale de test a été conservée sous :
+
+`/opt/homebrew/etc/nut/upsmon.conf.pre-auth-test`
+
+Le secret du compte secondaire est stocké séparément et ne doit être ni copié dans le dépôt GitHub, ni affiché dans les journaux ou les commandes partagées.
 
 ---
 
@@ -471,7 +640,7 @@ docker cp /tmp/config.yml homer:/www/assets/config.yml
 | 14 | Créer comptes Chia-hua et Kostia dans Open WebUI | 🟡 Moyenne | Accès multi-utilisateurs |
 | 15 | Créer comptes Kostia et chhsu dans AnythingLLM — bloqué après tests ALLM-08 en instance isolée | 🟡 Moyenne | Multi-utilisateurs |
 | 16 | Concevoir automatisation n8n — bloqué par items 8 et 9, et par la décision de l'item 7 | 🟡 Moyenne | Après validation sécurité |
-| 17 | Configurer UPS → signal d'extinction Mac mini | 🟢 Basse | Fiabilité |
+| 17 | **NUT : finaliser le client secondaire minimac** — authentification NAS validée ; créer et valider le LaunchDaemon macOS, vérifier le démarrage automatique et le comportement d'arrêt ; contrôler la persistance de `macsecondary` côté DSM — voir §3.6 | 🟡 Moyenne | Extinction propre du Mac mini en cas de panne secteur |
 | 18 | Configuration Nextcloud (MariaDB) | 🟢 Basse | — |
 | 19 | Appliquer tuile Homer pour GitHub Documentation | 🟡 Moyenne | UX portail |
 | 20 | Tailscale Funnel 502 — investigation ou abandon définitif | 🟢 Basse | Accès public docs |
@@ -1127,6 +1296,8 @@ Toutes ces commandes sont en lecture seule. Elles ne prouvent pas la provenance 
 
 *Auteur : Florian — élaboré avec Claude et ChatGPT*
 *Sources : notes de passation ChatGPT (9, 11, 12 oct 2026) + conversations Claude oct 2026 + audit AnythingLLM oct 2026 + dossiers ChatGPT 23 oct 2026 + Plan-correctifs v0.4 (24 oct 2026) + passation ChatGPT du 25 oct 2026 + conclusions validées du 25 oct 2026 (21:37) + relecture du code amont par Claude le 25 oct 2026 (tag v1.17.0 et commit a5bb8b9) + Phase 0 OPS-02 (19 nov 2026)*
+*Version 1.1 — 16 décembre 2026*
+*Changements v1.1 : documentation de l'architecture UPS/NUT maître-secondaire entre SERVOR et minimac (§2.3 et §3.6) ; ajout du compte NUT `macsecondary` sans modification du compte maître `monuser` ; configuration du client macOS et validation de l'authentification ; mise à jour de l'item 17 de la section 13. Le démarrage automatique de `upsmon` et le comportement d'arrêt restent à finaliser. Aucun test de coupure réelle effectué. Base : v1.0 (19 novembre 2026).*
 *Version 1.0 — 19 novembre 2026*
 *Changements v1.0 : Phase 0 OPS-02 / ALLM-10 (19 nov 2026) — §5.2 : ajout conteneurs `anythingllm-fixlab` (arrêté, non utilisable), `anythingllm-cp3-test` (created, ne pas démarrer), `anythingllm-ops02-lab` (non créé) et note 7 volumes anonymes ; §5.3 : ajout volume `anythingllm-ops02-lab` (non créé) ; §7.1 : configuration de production vérifiée [PROD-19nov] (variables non sensibles + présence secrets). Source [PROD-19nov] introduite. Aucune ressource de laboratoire créée. Base : v0.9 (8 nov 2026).*
 *Version 0.9 — 8 novembre 2026*
