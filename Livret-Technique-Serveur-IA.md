@@ -398,6 +398,77 @@ Résultats après reconnexion SSH :
 La persistance après redémarrage de macOS est donc validée.
 
 **Limite du test :** aucun état critique de l'onduleur n'a été simulé. La commande d'arrêt automatique du Mac (`SHUTDOWNCMD`) reste à valider par un test logique sans provoquer de coupure électrique ni d'arrêt réel.
+
+#### Validation complémentaire — Redémarrage complet de SERVOR et reconnexion NUT (17 décembre 2026)
+
+**Objectif :** vérifier que la configuration NUT du NAS persiste après un redémarrage complet de DSM et que le Mac mini retrouve automatiquement le serveur NUT.
+
+**1. Contrôles après redémarrage de SERVOR**
+
+Après le redémarrage complet du NAS, les vérifications suivantes ont été effectuées :
+
+- `uptime` : NAS redémarré, environ 2 minutes de fonctionnement au moment du contrôle.
+- `synosystemctl get-active-status ups-usb` : `active`.
+- Processus NUT présent : `/usr/sbin/upsd`, PID `16614`.
+- Le compte `[macsecondary]` est toujours présent dans `/etc/ups/upsd.users`.
+- Son rôle est toujours `upsmon secondary`.
+- Le mot de passe a été vérifié sans être affiché.
+
+**2. Contrôle de l'onduleur après redémarrage**
+
+Commandes exécutées sur SERVOR :
+
+```bash
+/bin/upsc -l localhost
+/bin/upsc ups@localhost ups.status
+/bin/upsc ups@localhost battery.runtime
+```
+
+Résultats :
+
+- Onduleur détecté : `ups`.
+- État : `OL` (alimentation secteur normale).
+- Autonomie estimée : `4317` secondes, soit environ 72 minutes.
+
+**3. Reconnexion automatique du Mac mini**
+
+Après le retour de SERVOR, contrôle effectué sur minimac :
+
+```bash
+pgrep -alf upsmon
+```
+
+Résultat :
+
+- PID `314` : processus parent `upsmon -F`.
+- PID `331` : processus enfant `upsmon -F`, exécuté sous l'utilisateur `nobody`.
+
+Contrôle de la connexion TCP :
+
+```bash
+sudo lsof -nP -a -p "$(pgrep -f 'upsmon -F' | paste -sd, -)" -iTCP
+```
+
+Résultat :
+
+```text
+upsmon  331  nobody  ... TCP 192.168.1.104:49390->192.168.1.103:3493 (ESTABLISHED)
+```
+
+La connexion entre le Mac mini (`192.168.1.104`) et le serveur NUT de SERVOR (`192.168.1.103:3493`) est donc rétablie automatiquement après le redémarrage complet du NAS.
+
+**4. Conclusion**
+
+Les validations suivantes sont désormais acquises :
+
+- Redémarrage de macOS : LaunchDaemon relancé automatiquement et connexion NUT rétablie.
+- Redémarrage du service `ups-usb` sur SERVOR : compte secondaire conservé et reconnexion du Mac confirmée.
+- Redémarrage complet de DSM : service NUT relancé, compte `macsecondary` conservé, onduleur détecté et reconnexion automatique du Mac confirmée.
+
+La surveillance NUT entre SERVOR (maître) et minimac (secondaire) résiste donc aux redémarrages des deux machines et au redémarrage du service USB/NUT du NAS.
+
+**Limite du test :** le déclenchement réel de l'arrêt automatique de minimac en situation critique n'a pas été testé. Aucune coupure électrique ni aucun déclenchement FSD n'a été effectué.
+
 #### 3.6.7 Retour arrière
 
 Sauvegarde du fichier NAS avant ajout du compte :
