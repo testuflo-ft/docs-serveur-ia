@@ -376,8 +376,28 @@ Contrôles effectués :
 - `launchctl print system/org.networkupstools.upsmon` : état `running`.
 - Connexion TCP établie entre le Mac (`192.168.1.104`) et le NAS (`192.168.1.103:3493`).
 
-Le redémarrage du Mac n'a pas encore été effectué pour vérifier la persistance du service après reboot.
+#### Vérification après redémarrage de macOS — 17 décembre 2026
 
+Un redémarrage distant de `minimac` a été effectué par SSH afin de vérifier la persistance du LaunchDaemon.
+
+Résultats après reconnexion SSH :
+
+| Vérification | Résultat |
+|---|---|
+| Redémarrage de macOS | Confirmé (`uptime : 1 min`) |
+| LaunchDaemon | `running` |
+| Processus parent `upsmon` | PID `314`, utilisateur `root` |
+| Processus enfant `upsmon` | PID `331`, utilisateur `nobody` |
+| Connexion TCP au NAS | `ESTABLISHED` |
+| Adresse source | `192.168.1.104:49218` |
+| Destination | `192.168.1.103:3493` |
+| État de l'onduleur (`upsc`) | `OL` |
+
+**Conclusion :** le LaunchDaemon est automatiquement relancé au démarrage de macOS. Le client NUT secondaire retrouve sa connexion au serveur NUT de SERVOR sans intervention manuelle.
+
+La persistance après redémarrage de macOS est donc validée.
+
+**Limite du test :** aucun état critique de l'onduleur n'a été simulé. La commande d'arrêt automatique du Mac (`SHUTDOWNCMD`) reste à valider par un test logique sans provoquer de coupure électrique ni d'arrêt réel.
 #### 3.6.7 Retour arrière
 
 Sauvegarde du fichier NAS avant ajout du compte :
